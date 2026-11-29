@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 try:
-    from researched_story import (EXACT_LAYOUT, NUMBERED_PLAN, bound_story_schema, compile_layout,
+    from researched_story import (EXACT_LAYOUT, NUMBERED_PLAN, bound_story_schema, check_meter_measurements, compile_layout,
                                   inline_to_numbered, mark_overlay, number_plan, observed_arithmetic, project)
     from briefgen.contracts import validate
 except ModuleNotFoundError as error:
@@ -14,6 +14,11 @@ except ModuleNotFoundError as error:
 
 @unittest.skipIf(project is None, "requires the companion brief-generator checkout")
 class StoryboardLock(unittest.TestCase):
+    def test_meter_cannot_add_an_uncited_numeric_label(self):
+        diagram = {"meters": [{"object": "Reservoir", "readings": [{"display": "12 L"}]}]}
+        check_meter_measurements(diagram, {"given": {"proposition": "Reservoir contains 12 L."}})
+        with self.assertRaisesRegex(ValueError, "unapproved measurements: 12"):
+            check_meter_measurements(diagram, {"given": {"proposition": "Reservoir holds more after filling."}})
     def test_beats_inherit_spoken_line_without_rewriting(self):
         opening = {"phrase": "Look here", "description": "Two objects", "relationship_ids": ["opening"]}
         change = {"phrase": "Notice this", "description": "Evidence", "relationship_ids": ["proof"]}

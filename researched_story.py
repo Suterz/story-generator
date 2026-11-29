@@ -184,6 +184,20 @@ def validate_cue_sequence(script, beats):
         raise ValueError("visual beats must advance through distinct spoken cues from the opening")
 
 
+def check_meter_measurements(diagram, facts):
+    """Reject invented displayed numerals; entity/scope need semantic review too."""
+    def numbers(text):
+        return set(re.findall(r"(?<![\w.])-?\d+(?:\.\d+)?(?![\d.])", text))
+
+    allowed = set().union(*(numbers(item["proposition"]) for item in facts.values()))
+    for meter in diagram["meters"]:
+        for reading in meter["readings"]:
+            missing = numbers(reading["display"]) - allowed
+            if missing:
+                raise ValueError(f"{meter['object']}: display {reading['display']!r} adds "
+                                 f"unapproved measurements: {', '.join(sorted(missing))}")
+
+
 def project(args, request, content, draft):
     from storygen import validate_native
 
@@ -219,6 +233,8 @@ def project(args, request, content, draft):
         if diagram:
             if overlays or not beat["relationship_ids"]:
                 raise ValueError(f"{beat['id']}: an exact diagram needs a relationship and no generic overlays")
+            if diagram["operation"] == "meters":
+                check_meter_measurements(diagram, facts)
             panel = {"op": "new_scene", "scene_id": beat["id"], "objective": beat["description"],
                      "instruction": beat["description"], "retry_budget": 0,
                      "daily": {"kind": "exact", "data": diagram,
@@ -329,6 +345,7 @@ def produce(args, call, packet, bundle, out, state):
                 layout_schema = LAYOUT if writer_version == "v4" else obj(**dict.fromkeys(plans, panel_schema[layout_version]))
                 layout = author(f"author-layout-{revision:02d}", SKILLS.parent / layout_version / "layout.md",
                                 {"presentation": draft, "approved_relationships": content["visible_relationships"],
+                                 "approved_facts": content["facts"],
                                  "findings_to_resolve": feedback}, layout_schema, 3000)
                 panels = ({row["id"]: {"shapes": row["shapes"], "rays": None} for row in layout["panels"]}
                           if writer_version == "v4" else layout)
