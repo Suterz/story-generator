@@ -222,9 +222,11 @@ def produce(args, call, packet, bundle, out, state):
             save(out / f"story-decision-{revision:02d}.json", {"status": "repair", "findings": feedback})
             continue
         feedback = []
+        structurally_valid = True
         try:
             story = project(args, request, content, draft)
         except ValueError as error:
+            structurally_valid = False
             feedback.append({"kind": "editorial", "location": "storyboard",
                              "observation": str(error), "correction": "Repair the authored geometry or cue."})
         critique_skill = SKILLS / "critique.md" if writer_version == "v1" else SKILLS.parent / "v2/critique.md"
@@ -233,8 +235,14 @@ def produce(args, call, packet, bundle, out, state):
         feedback.extend(critique["findings"])
         save(out / f"story-decision-{revision:02d}.json", {"status": "repair" if feedback else "accepted",
                                                            "findings": feedback, "draft_sha256": digest(draft)})
-        if any(f["kind"] in {"missing_evidence", "missing_step"} for f in critique["findings"]):
-            state["findings"] = feedback
+        upstream_findings = [f for f in critique["findings"] if f["kind"] in {"missing_evidence", "missing_step"}]
+        if upstream_findings and structurally_valid:
+            confirmation = call(f"story-upstream-{revision:02d}", SKILLS.parent / "v3/intake.md",
+                                {**packet, "possible_content_gaps": upstream_findings}, CRITIQUE, 1100)
+        else:
+            confirmation = {"findings": []}
+        if any(f["kind"] in {"missing_evidence", "missing_step"} for f in confirmation["findings"]):
+            state["findings"] = confirmation["findings"]
             raise Stop("brief_repair_required", "Authoring exposed a gap in the approved content.")
         if not feedback:
             break
