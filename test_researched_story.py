@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 try:
     from researched_story import (EXACT_LAYOUT, NUMBERED_PLAN, bound_story_schema, compile_layout,
-                                  mark_overlay, observed_arithmetic, project)
+                                  inline_to_numbered, mark_overlay, number_plan, observed_arithmetic, project)
     from briefgen.contracts import validate
 except ModuleNotFoundError as error:
     if error.name != "briefgen":
@@ -14,6 +14,15 @@ except ModuleNotFoundError as error:
 
 @unittest.skipIf(project is None, "requires the companion brief-generator checkout")
 class StoryboardLock(unittest.TestCase):
+    def test_beats_inherit_spoken_line_without_rewriting(self):
+        opening = {"phrase": "Look here", "description": "Two objects", "relationship_ids": ["opening"]}
+        change = {"phrase": "Notice this", "description": "Evidence", "relationship_ids": ["proof"]}
+        final = {"phrase": "Compare again", "description": "Consequence", "relationship_ids": ["result"]}
+        lines = [{"text": text, "visual_beats": notes} for text, notes in
+                 (("Look here.", [opening]), ("Notice this. Compare again.", [change, final]), ("Try it.", []))]
+        result = number_plan(inline_to_numbered({"script": lines}))
+        self.assertEqual([row["text"] for row in result["script"]], [line["text"] for line in lines])
+        self.assertEqual([beat["utterance_id"] for beat in result["beats"]], ["line-1", "line-2", "line-2"])
     def test_cannot_mix_exact_route_and_freeform_marks(self):
         meters = {"kind": "meters", "meters": [
             {"object": name, "readings": [{"label": "out", "display": value, "focus": True}]}
