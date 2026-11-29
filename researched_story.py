@@ -11,7 +11,7 @@ from urllib.error import URLError
 
 import briefgen
 from briefgen.contracts import (CRITIQUE, ID, IDS, REQUEST, TEXT, check_brief, choices,
-                                digest, index, obj, read, request_input, save, seq, validate)
+                                digest, index, obj, read, request_input, save, seq, validate, verify_snapshots)
 from briefgen.runtime import Calls, sha
 
 SKILLS = Path(__file__).resolve().parent / "skills/researched-writer/v1"
@@ -110,7 +110,10 @@ def produce(args, call, packet, bundle, out, state):
     from storygen import render
 
     request, content = packet["request"], packet["content"]
-    accepted = call("story-intake", SKILLS / "intake.md", packet, CRITIQUE, 1300)
+    intake_version = os.getenv("RESEARCHED_INTAKE_SKILL", "v1")
+    if intake_version not in {"v1", "v2"}:
+        raise ValueError("unknown intake skill version")
+    accepted = call("story-intake", SKILLS.parent / intake_version / "intake.md", packet, CRITIQUE, 1300)
     if accepted["findings"]:
         state["findings"] = accepted["findings"]
         if any(f["kind"] == "capability" for f in accepted["findings"]):
@@ -211,6 +214,7 @@ def run(args):
                      "endpoint": args.video_url, "runtime": str(args.runtime.resolve()),
                      "model_file": str(model.resolve()),
                      "author_runtime": os.getenv("RESEARCHED_AUTHOR_RUNTIME"),
+                     "intake_skill": os.getenv("RESEARCHED_INTAKE_SKILL", "v1"),
                      "synthesis_skill": os.getenv("BRIEFGEN_SYNTHESIS_SKILL", "v1"),
                      "passage_skill": os.getenv("BRIEFGEN_PASSAGE_SKILL", "v1"),
                      "broker_mode": "socket" if os.getenv("BRIEFGEN_BROKER_SOCKET") else "local",
@@ -265,6 +269,7 @@ def run(args):
                     bundle = read(revisions / "bundle.json")
                     if research["bundle_sha256"] != digest(bundle):
                         raise ValueError("content bundle changed after research acceptance")
+                    verify_snapshots(bundle["evidence"], revisions / "retrieval")
                 else:
                     bundle = incoming
                 packet = evidence_packet(bundle)
