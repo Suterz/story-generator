@@ -44,6 +44,16 @@ def check_label_spacing(panel, session, temp):
         found.append((label.text, box))
 
 
+def check_covered_shapes(panel):
+    shapes = [overlay for overlay in panel.overlays if overlay.type == "shape"
+              and overlay.shape in {"disc", "rect"} and overlay.at is not None and overlay.extent]
+    for index, shape in enumerate(shapes):
+        for later in shapes[index+1:]:
+            if (shape.shape == later.shape and shape.at == later.at
+                    and all(a <= b for a, b in zip(shape.extent, later.extent, strict=True))):
+                raise ValueError(f"{panel.key}: a later {later.shape} completely covers an earlier one")
+
+
 def main():
     raw = json.load(sys.stdin)
     try:
@@ -59,6 +69,8 @@ def main():
                     image = Path(folder) / "diagram-check.png"
                     evidence[beat.id] = exact(panel.daily.data, session.canvas, image)
                     evidence[beat.id]["panel_png_sha256"] = hashlib.sha256(image.read_bytes()).hexdigest()
+                if raw.get("lesson_contract") == "research/1":
+                    check_covered_shapes(panel)
                 check_label_spacing(panel, session, Path(folder))
     except ValidationError as error:
         for entry in error.errors(include_url=False, include_input=False):

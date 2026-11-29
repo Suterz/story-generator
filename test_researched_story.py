@@ -5,7 +5,8 @@ from unittest.mock import patch
 try:
     from researched_story import (EXACT_LAYOUT, NUMBERED_PLAN, TYPED_MARK, bound_story_schema,
                                   check_distinct_visible_beats, check_meter_measurements, compile_layout,
-                                  inline_to_numbered, mark_overlay, number_plan, observed_arithmetic, project)
+                                  inline_to_numbered, mark_overlay, number_plan, observed_arithmetic, project,
+                                  repeated_rendered_panels)
     from briefgen.contracts import validate
 except ModuleNotFoundError as error:
     if error.name != "briefgen":
@@ -15,6 +16,13 @@ except ModuleNotFoundError as error:
 
 @unittest.skipIf(project is None, "requires the companion brief-generator checkout")
 class StoryboardLock(unittest.TestCase):
+    def test_rendered_duplicate_is_bound_to_the_later_visual_cue(self):
+        manifest = {"panels": [{"id": "one", "sha256": "same"}, {"id": "two", "sha256": "same"},
+                               {"id": "three", "sha256": "different"}]}
+        cues = {"cues": [{"id": "one", "seconds": 0}, {"id": "two", "seconds": 3},
+                         {"id": "three", "seconds": 6}]}
+        self.assertEqual([(x["beat_id"], x["seconds"]) for x in repeated_rendered_panels(manifest, cues)],
+                         [("two", 3)])
     def test_a_relabelled_identical_panel_cannot_count_as_a_visible_change(self):
         panel = {"overlays": [{"type": "text", "text": "Stage A"}]}
         with self.assertRaisesRegex(ValueError, "repeats the preceding drawing"):

@@ -222,6 +222,14 @@ def check_distinct_visible_beats(beats):
         last = current
 
 
+def repeated_rendered_panels(manifest, decoded):
+    cue_by_id = index(decoded["cues"])
+    panels = manifest["panels"]
+    return [{"beat_id": panel["id"], "seconds": cue_by_id[panel["id"]]["seconds"],
+             "reason": "The renderer held the same drawing across this required change."}
+            for previous, panel in zip(panels, panels[1:]) if previous["sha256"] == panel["sha256"]]
+
+
 def project(args, request, content, draft, evidence=None):
     from storygen import validate_native
 
@@ -484,17 +492,20 @@ def produce(args, call, packet, bundle, out, state):
         raise ValueError("whole-film review lacks affirmative findings for every requirement")
     conflicts = [{"beat_id": row["beat_id"], "seconds": row["seconds"], **check}
                  for row in delivered for check in row["arithmetic"] if not check["correct"]]
-    if conflicts:
+    repeated = repeated_rendered_panels(manifest, decoded)
+    if conflicts or repeated:
         review["status"] = "withheld"
     verdict = {**review, "mp4_sha256": decoded["video_sha256"], "manifest_sha256": digest(manifest),
                "storyboard_sha256": digest(lock), "brief_sha256": digest(bundle["brief"]), "requirements": checks,
                "arithmetic_conflicts": conflicts,
+               "repeated_rendered_panels": repeated,
                "timed_findings": [{**f, "seconds": by_beat[f["beat_id"]]["seconds"]} for f in review["findings"]]}
     if verdict["mp4_sha256"] != result["download_sha256"]:
         raise ValueError("review hash differs from the downloaded export")
     save(out / "local-verdict.json", verdict)
     state.update(status=review["status"], mp4_sha256=verdict["mp4_sha256"], verdict_sha256=digest(verdict),
-                 delivery_authorized=False, findings=verdict["timed_findings"], arithmetic_conflicts=conflicts)
+                 delivery_authorized=False, findings=verdict["timed_findings"], arithmetic_conflicts=conflicts,
+                 repeated_rendered_panels=repeated)
 
 
 def run(args):
