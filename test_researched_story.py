@@ -3,7 +3,9 @@ import unittest
 from unittest.mock import patch
 
 try:
-    from researched_story import NUMBERED_PLAN, bound_story_schema, mark_overlay, observed_arithmetic, project
+    from researched_story import (EXACT_LAYOUT, NUMBERED_PLAN, bound_story_schema, compile_layout,
+                                  mark_overlay, observed_arithmetic, project)
+    from briefgen.contracts import validate
 except ModuleNotFoundError as error:
     if error.name != "briefgen":
         raise
@@ -12,6 +14,14 @@ except ModuleNotFoundError as error:
 
 @unittest.skipIf(project is None, "requires the companion brief-generator checkout")
 class StoryboardLock(unittest.TestCase):
+    def test_cannot_mix_exact_route_and_freeform_marks(self):
+        meters = {"kind": "meters", "meters": [
+            {"object": name, "readings": [{"label": "out", "display": value, "focus": True}]}
+            for name, value in (("A", "12 kWh"), ("B", "11 kWh"))]}
+        validate(EXACT_LAYOUT, meters)
+        self.assertEqual(compile_layout(meters)["diagram"]["meters"], meters["meters"])
+        with self.assertRaises(ValueError):
+            validate(EXACT_LAYOUT, {**meters, "shapes": []})
     def test_writer_binds_claim_and_relationship_ids_to_approved_content(self):
         content = {"facts": [{"id": "literal"}], "visible_relationships": [{"id": "show-it"}]}
         bound = bound_story_schema(NUMBERED_PLAN, content)["properties"]

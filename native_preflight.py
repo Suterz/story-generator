@@ -53,8 +53,8 @@ def main():
             for beat in video.beats:
                 panel = Panel.model_validate({**beat.panel, "key": beat.id,
                                               "parent_panel_id": "a" * 32 if beat.parent else None})
-                if panel.daily and panel.daily.data.get("operation") == "ray-paths":
-                    exact(panel.daily.data, session.canvas, Path(folder) / "ray-check.png")
+                if raw.get("lesson_contract") == "research/1" and panel.daily:
+                    exact(panel.daily.data, session.canvas, Path(folder) / "diagram-check.png")
                 check_label_spacing(panel, session, Path(folder))
     except ValidationError as error:
         for entry in error.errors(include_url=False, include_input=False):
