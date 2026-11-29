@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.error import URLError
 
 import briefgen
@@ -221,7 +222,7 @@ def produce(args, call, packet, bundle, out, state):
         raise Stop("brief_repair_required", "Independent intake found a substantive gap.")
     if not os.getenv("STORYGEN_VALIDATOR_PYTHON"):
         raise Stop("withheld", "Native renderer preflight is unavailable.")
-    if request["delivery"]["language"].casefold() != "english" or request["delivery"]["account"] != "portrait-education":
+    if request["delivery"]["language"].casefold() not in {"english", "en"} or request["delivery"]["account"] != "portrait-education":
         raise Stop("capability_unsupported", "This staging path supports the English portrait-education account.")
     author_packet = {"request": request, "content": content, "required_repairs": []}
     author = call
@@ -312,6 +313,7 @@ def produce(args, call, packet, bundle, out, state):
     state.update(renderer=result, render_submitted=True)
     if result["state"] != "succeeded":
         raise Stop("withheld", result.get("error", "Renderer did not produce a verified MP4."))
+    state["mp4_sha256"] = result["download_sha256"]
     manifest = read(out / "manifest.json")
     if manifest.get("storyboard_sha256") != story["storyboard_sha256"]:
         raise ValueError("render manifest does not identify the approved storyboard")
@@ -400,6 +402,7 @@ def run(args):
             state = {**base, "attempt": attempt, "path": str(stage)}
             stage.mkdir(exist_ok=True)
             stage_args = Namespace(**{**vars(args), "out": stage})
+            started = time.monotonic()
             try:
                 if freeze := os.getenv("RESEARCHED_FREEZE"):
                     frozen = read(Path(freeze))
@@ -454,6 +457,7 @@ def run(args):
                 state.update(reason="A required local worker timed out.")
             except (ValueError, RuntimeError, OSError, KeyError, URLError, subprocess.SubprocessError) as error:
                 state.update(reason=str(error), render_submitted=(stage / "submission.json").exists())
+            state["attempt_wall_seconds"] = round(time.monotonic()-started, 3)
             if attempt == 1:
                 save(first, state)
         if state["status"] != "brief_repair_required" or not is_request:
