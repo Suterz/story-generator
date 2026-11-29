@@ -1,5 +1,25 @@
 # Researched video staging
 
+## 2026-11-29 — Public-path replay
+
+- `PYTHONPATH=~/git/brief-generator` enables `storygen.py run` on
+  `TopicRequest/1` JSON, or use `--topic-request` for caller notes. Supply
+  the staging endpoint and matching frames/video checkouts with native
+  validation. The standalone companion command is `python -m briefgen
+  prepare ...`.
+- Current experiments explicitly select `BRIEFGEN_PASSAGE_SKILL=v2`,
+  `BRIEFGEN_SYNTHESIS_SKILL=v6`, `BRIEFGEN_REVIEW_SKILL=v3`,
+  `RESEARCHED_INTAKE_SKILL=v4` and `RESEARCHED_WRITER_SKILL=v6`. Retrieval
+  configuration and an optional four-checkout freeze are recorded separately.
+  See the companion README for the broker. These versions are not yet a
+  supported deployment.
+- Independent reader check accepted the complete prepared shadow brief,
+  then the writer-disabled run stopped without submission. It rejected
+  the paired missing bridge before authoring. The unsupported example
+  control failed the source binding. Replaying the vague request in the
+  same directory returned the identical first outcome, without research
+  or a submission. Expensive-stage interruption tests remain unqualified.
+
 ## 2026-11-29 — Exact media comparison and authoring experiments
 
 - Matched control with byte-identical narration and one changed equation,
