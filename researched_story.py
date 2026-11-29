@@ -1,6 +1,7 @@
 """Independent content intake, mandatory local authoring and private MP4 review."""
 from dataclasses import dataclass
 from argparse import Namespace
+import json
 import os
 from pathlib import Path
 import re
@@ -8,9 +9,10 @@ import subprocess
 import sys
 from urllib.error import URLError
 
+import briefgen
 from briefgen.contracts import (CRITIQUE, ID, IDS, REQUEST, TEXT, check_brief, choices,
                                 digest, index, obj, read, save, seq, validate)
-from briefgen.runtime import Calls
+from briefgen.runtime import Calls, sha
 
 SKILLS = Path(__file__).resolve().parent / "skills/researched-writer/v1"
 POINT = {"type": "array", "items": {"type": "number", "minimum": .04, "maximum": .96},
@@ -118,9 +120,14 @@ def produce(args, call, packet, bundle, out, state):
     if request["delivery"]["language"].casefold() != "english" or request["delivery"]["account"] != "portrait-education":
         raise Stop("capability_unsupported", "This staging path supports the English portrait-education account.")
     author_packet = {"request": request, "content": content, "required_repairs": []}
+    author = call
+    if override := os.getenv("RESEARCHED_AUTHOR_RUNTIME"):
+        author = Calls(out, Path(override), call.weights, call.lease)
+        if not author.runtime.is_file():
+            raise Stop("withheld", "The required local storyteller runtime is unavailable.")
     feedback = []
     for revision in (1, 2, 3):
-        draft = call(f"author-{revision:02d}", SKILLS / "SKILL.md",
+        draft = author(f"author-{revision:02d}", SKILLS / "SKILL.md",
                      {**author_packet, "required_repairs": feedback}, CANDIDATE, 3400)
         feedback = []
         try:
@@ -193,6 +200,25 @@ def run(args):
         print(final.read_text(), end="")
         return
     model = args.models / read(ROOT / "models.json")[args.model]["file"]
+    brief_root = Path(briefgen.__file__).resolve().parent.parent
+    configuration = {"input_sha256": state["input_sha256"], "model": args.model, "voice": args.voice,
+                     "endpoint": args.video_url, "runtime": str(args.runtime.resolve()),
+                     "model_file": str(model.resolve()),
+                     "author_runtime": os.getenv("RESEARCHED_AUTHOR_RUNTIME"),
+                     "broker_mode": "socket" if os.getenv("BRIEFGEN_BROKER_SOCKET") else "local",
+                     "publishers_sha256": digest(os.getenv("DAILY_PUBLISHERS", "")),
+                     "index_hosts_sha256": digest(os.getenv("BRIEFGEN_INDEX_HOSTS", ""))}
+    configuration["commits"] = {
+        name: subprocess.check_output(["git", "-C", path, "rev-parse", "HEAD"], text=True).strip()
+        for name, path in (("story", ROOT), ("brief", brief_root), ("frames", args.frames_repo),
+                           ("video", args.video_repo)) if path is not None
+    }
+    configuration["runtime_sha256"] = sha(args.runtime) if args.runtime.is_file() else None
+    config_path = out / "workflow-config.json"
+    if config_path.exists() and read(config_path) != configuration:
+        raise ValueError("workflow configuration changed; use a new run directory")
+    save(config_path, configuration)
+    state["configuration_sha256"] = digest(configuration)
     environment = {**os.environ}
     if args.video_repo:
         os.environ["DAILY_VIDEO_REPO"] = str(args.video_repo.resolve())
@@ -222,7 +248,6 @@ def run(args):
                         command.extend(["--feedback", str(feedback)])
                     done = subprocess.run(command, env=environment, check=True, timeout=5400,
                                           capture_output=True, text=True)
-                    import json
                     research = json.loads(done.stdout)
                     if research["status"] != "accepted":
                         raise Stop(research["status"], research["reason"])
