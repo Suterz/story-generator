@@ -1,5 +1,20 @@
 # Researched video staging
 
+## 2026-11-29 — Exact media comparison and authoring experiments
+
+- Matched control with byte-identical narration and one changed equation,
+  `75/100 = 95%` at 20.83 s. Broad observation missed the decisive equation
+  and withheld both exports. Literal diagram observation read both correctly,
+  but the first judge still called `48/60` wrong. With exact Python arithmetic
+  facts, the reviewer cleared the intact control and withheld the altered
+  MP4 for the actual mismatch. This was an evaluator-guided diagnostic.
+- The initial storyteller duplicated coordinate-heavy output or used invalid
+  speech-group IDs. The compact format improved length but could yield
+  malformed visual marks, and valid-looking shapes did not prove sightlines.
+  Separate model-authored narration from layout; number transport IDs without
+  changing authored wording or cues. Test a renderer primitive whose blocker
+  intersections are checked geometrically instead of inferred from labels.
+
 ## 2026-11-29 — Independent intake diagnostic
 
 - The v1 intake returned `brief_repair_required` on the prepared shadow

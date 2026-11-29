@@ -43,6 +43,15 @@ SIMPLE_MARK = obj(form=choices("text", "line", "disc", "rect"),
                   points=seq({"type": "number"}, 2, 4), label={"type": "string"},
                   ink=choices("ink", "accent", "pale"))
 LAYOUT = obj(panels=seq(obj(id=ID, shapes=seq(SIMPLE_MARK, 1, 9)), 3, 5))
+RAY_GEOMETRY = obj(emitter=seq({"type": "number"}, 3, 3), disk=seq({"type": "number"}, 3, 3),
+                   screen=seq({"type": "number"}, 2, 2), labels=seq(TEXT, 3, 3),
+                   require_partial={"type": "boolean"})
+PANEL_LAYOUT = obj(shapes=seq(SIMPLE_MARK, 0, 9), rays={"anyOf": [RAY_GEOMETRY, {"type": "null"}]})
+NUMBERED_PLAN = obj(title=TEXT, voice_direction=TEXT,
+                    script=seq(obj(text=TEXT, fact_ids=seq(ID),
+                                   pause_after_ms=UTTERANCE["properties"]["pause_after_ms"]), 3, 8),
+                    beats=seq(obj(line_number={"type": "integer", "minimum": 1, "maximum": 8},
+                                  phrase=TEXT, description=TEXT, relationship_ids=seq(ID)), 3, 5))
 CHECKS = obj(requirements=seq(obj(id=ID, question=TEXT, fact_ids=IDS), 1, 12))
 MEDIA_REVIEW = obj(status=choices("draft_ready", "withheld"),
                    findings=seq(obj(requirement_id=ID, beat_id=ID,
@@ -99,6 +108,17 @@ def layout_overlay(mark):
     raise ValueError("authored diagram mark has the wrong number of coordinates or an empty label")
 
 
+def number_plan(draft):
+    script = [{"id": f"line-{i}", **line} for i, line in enumerate(draft["script"], 1)]
+    beats = []
+    for i, beat in enumerate(draft["beats"], 1):
+        if beat["line_number"] > len(script):
+            raise ValueError("authored cue refers to a line that does not exist")
+        beats.append({"id": f"beat-{i}", "utterance_id": f"line-{beat['line_number']}",
+                      **{k: v for k, v in beat.items() if k != "line_number"}})
+    return {**draft, "script": script, "beats": beats}
+
+
 def project(args, request, content, draft):
     from storygen import validate_native
 
@@ -118,6 +138,7 @@ def project(args, request, content, draft):
     order = list(script)
     positions = []
     timeline = []
+    paper_id = "paper"
     for i, beat in enumerate(beats.values()):
         overlays = [mark_overlay(mark) for mark in beat["marks"]] if "marks" in beat else beat["overlays"]
         if len({digest(item) for item in overlays}) != len(overlays):
@@ -135,14 +156,26 @@ def project(args, request, content, draft):
             raise ValueError(f"{beat['id']}: cue must occur verbatim exactly once in its utterance")
         else:
             positions.append((order.index(uid), occurrences[0]))
-        panel = {"op": "new_scene" if i == 0 else "overlay_only", "scene_id": "paper",
+        panel = {"op": "new_scene" if i == 0 else "overlay_only", "scene_id": paper_id,
                  "objective": beat["description"], "instruction": beat["description"],
                  "overlays": overlays, "retry_budget": 0}
-        if not i:
+        if rays := beat.get("rays"):
+            if overlays or not beat["relationship_ids"]:
+                raise ValueError(f"{beat['id']}: a ray-path panel needs a relationship and no generic overlays")
+            panel = {"op": "new_scene", "scene_id": beat["id"], "objective": beat["description"],
+                     "instruction": beat["description"], "retry_budget": 0,
+                     "daily": {"kind": "exact", "data": {"operation": "ray-paths", **rays},
+                               "obligations": [{"id": key} for key in beat["relationship_ids"]],
+                               "claims": sorted({fact for key in beat["relationship_ids"]
+                                                 for fact in relationships[key]["fact_ids"]})}}
+        elif not i or list(beats.values())[i-1].get("rays"):
+            panel["op"] = "new_scene"
+            paper_id = f"paper-{beat['id']}"
+            panel["scene_id"] = paper_id
             panel["paper_scene"] = True
         timeline.append({"id": beat["id"],
                          "cue": {"ms": 0} if not i else {"utterance_id": uid, "phrase": phrase, "occurrence": 1},
-                         "panel": panel, **({"parent": list(beats)[i-1]} if i else {})})
+                         "panel": panel, **({"parent": list(beats)[i-1]} if panel["op"] == "overlay_only" else {})})
     if positions[0] != (0, -1) or positions != sorted(set(positions)):
         raise ValueError("visual beats must advance through distinct spoken cues from the opening")
     delivery = request["delivery"]
@@ -197,7 +230,8 @@ def produce(args, call, packet, bundle, out, state):
         if not author.runtime.is_file():
             raise Stop("withheld", "The required local storyteller runtime is unavailable.")
     writer_version = os.getenv("RESEARCHED_WRITER_SKILL", "v1")
-    schemas = {"v1": CANDIDATE, "v2": COMPACT_CANDIDATE, "v3": MARK_CANDIDATE, "v4": PLAN_CANDIDATE}
+    schemas = {"v1": CANDIDATE, "v2": COMPACT_CANDIDATE, "v3": MARK_CANDIDATE,
+               "v4": PLAN_CANDIDATE, "v5": NUMBERED_PLAN}
     if writer_version not in schemas:
         raise ValueError("unknown storyteller skill version")
     feedback = []
@@ -206,16 +240,22 @@ def produce(args, call, packet, bundle, out, state):
             draft = author(f"author-{revision:02d}", SKILLS.parent / writer_version / "SKILL.md",
                            {**author_packet, "required_repairs": feedback},
                            schemas[writer_version], 3400)
-            if writer_version == "v4":
+            if writer_version in {"v4", "v5"}:
+                if writer_version == "v5":
+                    draft = number_plan(draft)
                 plans = index(draft["beats"])
-                layout = author(f"author-layout-{revision:02d}", SKILLS.parent / "v4/layout.md",
+                layout_schema = (LAYOUT if writer_version == "v4"
+                                 else obj(**dict.fromkeys(plans, PANEL_LAYOUT)))
+                layout = author(f"author-layout-{revision:02d}", SKILLS.parent / writer_version / "layout.md",
                                 {"presentation": draft, "approved_relationships": content["visible_relationships"],
-                                 "findings_to_resolve": feedback}, LAYOUT, 3000)
-                panels = index(layout["panels"])
+                                 "findings_to_resolve": feedback}, layout_schema, 3000)
+                panels = ({row["id"]: {"shapes": row["shapes"], "rays": None} for row in layout["panels"]}
+                          if writer_version == "v4" else layout)
                 if panels.keys() != plans.keys():
                     raise ValueError("authored visual layouts do not match the model's beat IDs")
-                draft = {**draft, "beats": [{**beat, "overlays": [layout_overlay(shape)
-                     for shape in panels[beat["id"]]["shapes"]]} for beat in draft["beats"]]}
+                draft = {**draft, "beats": [{**beat, "rays": panels[beat["id"]]["rays"],
+                         "overlays": [layout_overlay(shape) for shape in panels[beat["id"]]["shapes"]]}
+                         for beat in draft["beats"]]}
         except ValueError as error:
             feedback = [{"kind": "editorial", "location": "writer output",
                          "observation": str(error), "correction": "Return a complete compact storyboard."}]
@@ -253,7 +293,7 @@ def produce(args, call, packet, bundle, out, state):
             "intake_sha256": digest(read(out / "story-intake.json")),
             "author_sha256": digest(read(out / f"author-{revision:02d}.json")),
             "layout_author_sha256": (digest(read(out / f"author-layout-{revision:02d}.json"))
-                                     if writer_version == "v4" else None),
+                                     if writer_version in {"v4", "v5"} else None),
             "critique_sha256": digest(critique), "draft": draft,
             "render_payload_sha256": digest({k: v for k, v in story.items() if k != "storyboard_sha256"})}
     story["storyboard_sha256"] = digest(lock)

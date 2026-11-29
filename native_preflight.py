@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image
 from pydantic import ValidationError
 from storyboard_renderer.compose import approved_text, compose, font_for
+from storyboard_renderer.daily_visual import exact
 from storyboard_renderer.frame_api import Panel, Session
 from storyboard_renderer.grounding import NeedsReview
 from video_renderer import api
@@ -52,6 +53,8 @@ def main():
             for beat in video.beats:
                 panel = Panel.model_validate({**beat.panel, "key": beat.id,
                                               "parent_panel_id": "a" * 32 if beat.parent else None})
+                if panel.daily and panel.daily.data.get("operation") == "ray-paths":
+                    exact(panel.daily.data, session.canvas, Path(folder) / "ray-check.png")
                 check_label_spacing(panel, session, Path(folder))
     except ValidationError as error:
         for entry in error.errors(include_url=False, include_input=False):
