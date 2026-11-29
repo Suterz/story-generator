@@ -28,6 +28,9 @@ BEAT = obj(id=ID, utterance_id=ID, phrase=TEXT, description=TEXT,
            relationship_ids=seq(ID), overlays=seq(MARK, 1, 16))
 CANDIDATE = obj(title=TEXT, voice_direction=TEXT, script=seq(UTTERANCE, 3, 13),
                 beats=seq(BEAT, 3, 8), chapter_two=ID)
+COMPACT_BEAT = {**BEAT, "properties": {**BEAT["properties"], "overlays": seq(MARK, 1, 8)}}
+COMPACT_CANDIDATE = {**CANDIDATE, "properties": {**CANDIDATE["properties"],
+                     "beats": seq(COMPACT_BEAT, 3, 5), "script": seq(UTTERANCE, 3, 8)}}
 CHECKS = obj(requirements=seq(obj(id=ID, question=TEXT, fact_ids=IDS), 1, 12))
 MEDIA_REVIEW = obj(status=choices("draft_ready", "withheld"),
                    findings=seq(obj(requirement_id=ID, beat_id=ID,
@@ -59,6 +62,8 @@ def project(args, request, content, draft):
     positions = []
     timeline = []
     for i, beat in enumerate(beats.values()):
+        if len({digest(item) for item in beat["overlays"]}) != len(beat["overlays"]):
+            raise ValueError(f"{beat['id']}: repeated identical marks obscure the evidence")
         uid = beat["utterance_id"]
         if uid not in script:
             raise ValueError(f"{beat['id']}: unknown cue utterance")
@@ -111,7 +116,7 @@ def produce(args, call, packet, bundle, out, state):
 
     request, content = packet["request"], packet["content"]
     intake_version = os.getenv("RESEARCHED_INTAKE_SKILL", "v1")
-    if intake_version not in {"v1", "v2"}:
+    if intake_version not in {"v1", "v2", "v3"}:
         raise ValueError("unknown intake skill version")
     accepted = call("story-intake", SKILLS.parent / intake_version / "intake.md", packet, CRITIQUE, 1300)
     if accepted["findings"]:
@@ -129,10 +134,20 @@ def produce(args, call, packet, bundle, out, state):
         author = Calls(out, Path(override), call.weights, call.lease)
         if not author.runtime.is_file():
             raise Stop("withheld", "The required local storyteller runtime is unavailable.")
+    writer_version = os.getenv("RESEARCHED_WRITER_SKILL", "v1")
+    if writer_version not in {"v1", "v2"}:
+        raise ValueError("unknown storyteller skill version")
     feedback = []
     for revision in (1, 2, 3):
-        draft = author(f"author-{revision:02d}", SKILLS / "SKILL.md",
-                     {**author_packet, "required_repairs": feedback}, CANDIDATE, 3400)
+        try:
+            draft = author(f"author-{revision:02d}", SKILLS.parent / writer_version / "SKILL.md",
+                           {**author_packet, "required_repairs": feedback},
+                           CANDIDATE if writer_version == "v1" else COMPACT_CANDIDATE, 3400)
+        except ValueError as error:
+            feedback = [{"kind": "editorial", "location": "writer output",
+                         "observation": str(error), "correction": "Return a complete compact storyboard."}]
+            save(out / f"story-decision-{revision:02d}.json", {"status": "repair", "findings": feedback})
+            continue
         feedback = []
         try:
             story = project(args, request, content, draft)
@@ -171,7 +186,7 @@ def produce(args, call, packet, bundle, out, state):
     if manifest.get("storyboard_sha256") != story["storyboard_sha256"]:
         raise ValueError("render manifest does not identify the approved storyboard")
     decoded, audio, _ = inspect_media(args, story, manifest)
-    seen = visual_windows(args, story, manifest, decoded, include_previous=False)
+    seen = visual_windows(args, story, manifest, decoded, include_previous=False, literal_diagrams=True)
     delivered = []
     for i, (cue, image) in enumerate(zip(decoded["cues"], seen, strict=True)):
         end = decoded["cues"][i+1]["seconds"] if i+1 < len(seen) else decoded["duration"]
@@ -215,6 +230,7 @@ def run(args):
                      "model_file": str(model.resolve()),
                      "author_runtime": os.getenv("RESEARCHED_AUTHOR_RUNTIME"),
                      "intake_skill": os.getenv("RESEARCHED_INTAKE_SKILL", "v1"),
+                     "writer_skill": os.getenv("RESEARCHED_WRITER_SKILL", "v1"),
                      "synthesis_skill": os.getenv("BRIEFGEN_SYNTHESIS_SKILL", "v1"),
                      "passage_skill": os.getenv("BRIEFGEN_PASSAGE_SKILL", "v1"),
                      "broker_mode": "socket" if os.getenv("BRIEFGEN_BROKER_SOCKET") else "local",

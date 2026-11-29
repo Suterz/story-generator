@@ -105,7 +105,7 @@ def inspect_media(args, story, manifest):
     return decoded, audio, aligned
 
 
-def visual_windows(args, story, manifest, decoded, *, include_previous=True):
+def visual_windows(args, story, manifest, decoded, *, include_previous=True, literal_diagrams=False):
     out = args.out
     runtime = Path(os.environ.get("DAILY_RUNTIME_ROOT", Path.home() / "ai/storyboard-rehearsal/fresh"))
     frames = Path(os.environ["DAILY_FRAMES_REPO"])
@@ -119,11 +119,17 @@ def visual_windows(args, story, manifest, decoded, *, include_previous=True):
         selected = {frame} | ({middle} if middle in frame_number else set())
         if include_previous:
             selected.add(max(0, frame - 1))
+        prompt = ("Observe the decoded phone-size frames. Transcribe key labels or credits and "
+                  "describe exactly what changes in subjects, positions and quantities. "
+                  "Mention obscured areas and uncertainty. Do not infer unseen values.")
+        if literal_diagrams:
+            prompt = ("Describe the evidence above the bottom subtitle, separately for each frame. "
+                      "Transcribe each literal diagram label, unit and equation including both sides; "
+                      "do not use subtitles for missing text and do not correct its arithmetic. "
+                      "Describe which object owns each mark and where each visible line starts and ends. "
+                      "Mark unreadable text or uncertain endpoints explicitly.")
         queries.append({"images": [[f"Delivered frame {i}", str(out / f"phone/{frame_number[i]:03d}.png")]
-                                   for i in sorted(selected)],
-                        "prompt": "Observe the decoded phone-size frames. Transcribe key labels or credits and "
-                                  "describe exactly what changes in subjects, positions and quantities. "
-                                  "Mention obscured areas and uncertainty. Do not infer unseen values."})
+                                   for i in sorted(selected)], "prompt": prompt})
     with args.lease.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         observations = worker([runtime / "venvs/storyboard-vision/bin/python",
