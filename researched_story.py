@@ -57,6 +57,8 @@ CHECKS = obj(requirements=seq(obj(id=ID, question=TEXT, fact_ids=IDS), 1, 12))
 MEDIA_REVIEW = obj(status=choices("draft_ready", "withheld"),
                    findings=seq(obj(requirement_id=ID, beat_id=ID,
                                     observation=TEXT, consequence=TEXT), 1, 12))
+BRIDGE = obj(question=TEXT, quote={"type": "string"}, findings=seq(
+    CRITIQUE["properties"]["findings"]["items"], 0, 2))
 
 
 @dataclass
@@ -212,9 +214,19 @@ def produce(args, call, packet, bundle, out, state):
 
     request, content = packet["request"], packet["content"]
     intake_version = os.getenv("RESEARCHED_INTAKE_SKILL", "v1")
-    if intake_version not in {"v1", "v2", "v3"}:
+    if intake_version not in {"v1", "v2", "v3", "v4"}:
         raise ValueError("unknown intake skill version")
-    accepted = call("story-intake", SKILLS.parent / intake_version / "intake.md", packet, CRITIQUE, 1300)
+    independent_review = "v3" if intake_version == "v4" else intake_version
+    accepted = call("story-intake", SKILLS.parent / independent_review / "intake.md", packet, CRITIQUE, 1300)
+    if intake_version == "v4" and not accepted["findings"]:
+        prose = [content["introduction"], *content["steps"]]
+        bridge = call("reader-bridge", SKILLS.parent / "v4/intake.md",
+                      {"objective": request["objective"], "audience": request["audience"], "prose": prose},
+                      BRIDGE, 820)
+        accepted = {"findings": bridge["findings"]}
+        if not accepted["findings"] and (
+                not bridge["quote"].strip() or not any(bridge["quote"] in step["explanation"] for step in prose)):
+            raise Stop("withheld", "The first-time-reader reviewer did not corroborate its claimed explanation.")
     if accepted["findings"]:
         state["findings"] = accepted["findings"]
         if any(f["kind"] == "capability" for f in accepted["findings"]):
@@ -298,6 +310,7 @@ def produce(args, call, packet, bundle, out, state):
         raise Stop("withheld", "Storyboard exhausted two bounded revisions.")
     lock = {"schema_version": "Storyboard/1", "bundle_sha256": digest(bundle),
             "intake_sha256": digest(read(out / "story-intake.json")),
+            "reader_bridge_sha256": (digest(read(out / "reader-bridge.json")) if intake_version == "v4" else None),
             "author_sha256": digest(read(out / f"author-{revision:02d}.json")),
             "layout_author_sha256": (digest(read(out / f"author-layout-{revision:02d}.json"))
                                      if writer_version in {"v4", "v5"} else None),
@@ -306,6 +319,7 @@ def produce(args, call, packet, bundle, out, state):
     story["storyboard_sha256"] = digest(lock)
     save(out / "storyboard-lock.json", lock)
     save(out / "story.json", story)
+    state["storyboard_revisions"] = revision - 1
     checks = call("derive-review", SKILLS / "derive.md", packet, CHECKS, 1200)
     if any(set(row["fact_ids"]) - index(content["facts"]).keys() for row in checks["requirements"]):
         raise ValueError("review checks reference unsupported claims")
