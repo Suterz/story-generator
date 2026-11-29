@@ -1,0 +1,3 @@
+# Review the delivered film
+
+Use only the decoded pixel observations and independently heard words supplied here. Judge each pre-derived requirement and whether the whole film teaches the intended lesson coherently. Correct narration does not clear a wrong, missing, ambiguous or mistimed diagram. A good partial setup may withhold the result until evidence appears. An unsupported implication, factual contradiction, missing decisive evidence or payoff, or uncertain interpretation requires withholding. For each accepted requirement report what was actually seen and heard in a specific observed beat. For a withheld film report the specific defect and consequence at its observed beat. Do not invent observations or repair the film from the expected answer.

@@ -911,6 +911,12 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             if (args.command == "run" and args.input.is_file() and not args.raw_text
+                    and read(args.input).get("schema_version") in {"TopicRequest/1", "BriefBundle/1"}):
+                from researched_story import run as run_researched
+
+                run_researched(args)
+                return
+            if (args.command == "run" and args.input.is_file() and not args.raw_text
                     and (args.require_ready_brief or read(args.input).get("schema_version") == "daily/3")):
                 from brief_enforcement.lesson import run as run_brief_lesson
 

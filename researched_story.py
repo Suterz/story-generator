@@ -1,0 +1,233 @@
+"""Independent content intake, mandatory local authoring and private MP4 review."""
+from dataclasses import dataclass
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.error import URLError
+
+from briefgen.contracts import (CRITIQUE, ID, IDS, REQUEST, TEXT, check_brief, choices,
+                                digest, index, obj, read, save, seq, validate)
+from briefgen.runtime import Calls
+
+SKILLS = Path(__file__).resolve().parent / "skills/researched-writer/v1"
+POINT = {"type": "array", "items": {"type": "number", "minimum": .04, "maximum": .96},
+         "minItems": 2, "maxItems": 2}
+MARK = {"anyOf": [obj(type=choices("text"), at=POINT, text=TEXT),
+                  obj(type=choices("shape"), at=POINT, shape=choices("disc", "rect"),
+                      extent=POINT, ink=choices("ink", "accent", "pale")),
+                  obj(type=choices("segment"), **{"from": POINT, "to": POINT},
+                      ink=choices("ink", "accent", "pale"))]}
+UTTERANCE = obj(id=ID, text=TEXT, fact_ids=seq(ID),
+                pause_after_ms={"type": "integer", "minimum": 0, "maximum": 2000})
+BEAT = obj(id=ID, utterance_id=ID, phrase=TEXT, description=TEXT,
+           relationship_ids=seq(ID), overlays=seq(MARK, 1, 16))
+CANDIDATE = obj(title=TEXT, voice_direction=TEXT, script=seq(UTTERANCE, 3, 13),
+                beats=seq(BEAT, 3, 8), chapter_two=ID)
+CHECKS = obj(requirements=seq(obj(id=ID, question=TEXT, fact_ids=IDS), 1, 12))
+MEDIA_REVIEW = obj(status=choices("draft_ready", "withheld"),
+                   findings=seq(obj(requirement_id=ID, beat_id=ID,
+                                    observation=TEXT, consequence=TEXT), 1, 12))
+
+
+@dataclass
+class Stop(Exception):
+    status: str
+    reason: str
+
+
+def project(args, request, content, draft):
+    from storygen import validate_native
+
+    script, beats = index(draft["script"]), index(draft["beats"])
+    facts = index(content["facts"])
+    relationships = index(content["visible_relationships"])
+    if draft["chapter_two"] not in list(script)[1:]:
+        raise ValueError("choose the start of a later speech group")
+    if any(set(line["fact_ids"]) - facts.keys() for line in script.values()):
+        raise ValueError("an utterance introduces an undefined fact")
+    if any(set(beat["relationship_ids"]) - relationships.keys() for beat in beats.values()):
+        raise ValueError("a beat introduces an undefined visual relationship")
+    shown = {item for beat in beats.values() for item in beat["relationship_ids"]}
+    if relationships.keys() - shown:
+        raise ValueError("one or more essential visual relationships have no authored beat")
+    order = list(script)
+    positions = []
+    timeline = []
+    for i, beat in enumerate(beats.values()):
+        uid = beat["utterance_id"]
+        if uid not in script:
+            raise ValueError(f"{beat['id']}: unknown cue utterance")
+        phrase = beat["phrase"].strip()
+        cue_words = re.findall(r"\b[\w'-]+\b", phrase.casefold())
+        words = re.findall(r"\b[\w'-]+\b", script[uid]["text"].casefold())
+        if not cue_words or words[:len(cue_words)] != cue_words:
+            raise ValueError(f"{beat['id']}: use the actual opening words of its utterance")
+        positions.append(order.index(uid))
+        panel = {"op": "new_scene" if i == 0 else "overlay_only", "scene_id": "paper",
+                 "objective": beat["description"], "instruction": beat["description"],
+                 "overlays": beat["overlays"], "retry_budget": 0}
+        if not i:
+            panel["paper_scene"] = True
+        timeline.append({"id": beat["id"],
+                         "cue": {"ms": 0} if not i else {"utterance_id": uid, "phrase": phrase, "occurrence": 1},
+                         "panel": panel, **({"parent": list(beats)[i-1]} if i else {})})
+    if positions[0] != 0 or positions != sorted(set(positions)):
+        raise ValueError("visual beats must advance through distinct utterances from the opening")
+    delivery = request["delivery"]
+    min_ms, max_ms = 20000, 300000
+    if delivery["duration_kind"] == "hard":
+        min_ms, max_ms = delivery["min_seconds"]*1000, delivery["max_seconds"]*1000
+    return validate_native({
+        "title": draft["title"],
+        "visual": {"story_context": request["objective"], "graphic_theme": "paper",
+                   "visual_signature": "Original portrait educational diagram. Warm paper, dark plum ink, gold accents, sparse typography."},
+        "script": [{k: v for k, v in row.items() if k != "fact_ids"} | {"caption": row["text"]}
+                   for row in script.values()],
+        "beats": timeline, "chapter_starts": [order[0], draft["chapter_two"]],
+        "min_ms": min_ms, "max_ms": max_ms, "voice_profile": args.voice, "lesson_contract": "daily/3",
+    })
+
+
+def evidence_packet(bundle):
+    request, pack, brief = (bundle[name] for name in ("request", "evidence", "brief"))
+    check_brief(request, pack, brief)
+    if digest(bundle["assignment"]) != pack["assignment_sha256"]:
+        raise ValueError("evidence pack does not bind to the approved assignment")
+    return {"request": request, "content": brief["content"], "evidence": [
+        {"id": row["id"], "quote": row["quote"], "scope": row["requirements"]}
+        for row in pack["passages"] if any(row["id"] in f["evidence_ids"] for f in brief["content"]["facts"])
+        or row["id"] in brief["content"]["example"]["origin"]]}
+
+
+def produce(args, call, packet, bundle, out, state):
+    from review_daily import inspect_media, visual_windows
+    from storygen import render
+
+    request, content = packet["request"], packet["content"]
+    accepted = call("story-intake", SKILLS / "intake.md", packet, CRITIQUE, 1300)
+    if accepted["findings"]:
+        state["findings"] = accepted["findings"]
+        if any(f["kind"] == "capability" for f in accepted["findings"]):
+            raise Stop("capability_unsupported", "An essential visual relationship is unsupported.")
+        raise Stop("brief_repair_required", "Independent intake found a substantive gap.")
+    if not os.getenv("STORYGEN_VALIDATOR_PYTHON"):
+        raise Stop("withheld", "Native renderer preflight is unavailable.")
+    if request["delivery"]["language"].casefold() != "english" or request["delivery"]["account"] != "portrait-education":
+        raise Stop("capability_unsupported", "This staging path supports the English portrait-education account.")
+    author_packet = {"request": request, "content": content, "required_repairs": []}
+    feedback = []
+    for revision in (1, 2, 3):
+        draft = call(f"author-{revision:02d}", SKILLS / "SKILL.md",
+                     {**author_packet, "required_repairs": feedback}, CANDIDATE, 3400)
+        feedback = []
+        try:
+            story = project(args, request, content, draft)
+        except ValueError as error:
+            feedback.append({"kind": "editorial", "location": "storyboard",
+                             "observation": str(error), "correction": "Repair the authored geometry or cue."})
+        critique = call(f"story-critique-{revision:02d}", SKILLS / "critique.md",
+                        {**author_packet, "draft": draft}, CRITIQUE, 1350)
+        feedback.extend(critique["findings"])
+        save(out / f"story-decision-{revision:02d}.json", {"status": "repair" if feedback else "accepted",
+                                                           "findings": feedback, "draft_sha256": digest(draft)})
+        if any(f["kind"] in {"missing_evidence", "missing_step"} for f in critique["findings"]):
+            state["findings"] = feedback
+            raise Stop("brief_repair_required", "Authoring exposed a gap in the approved content.")
+        if not feedback:
+            break
+    else:
+        state["findings"] = feedback
+        raise Stop("withheld", "Storyboard exhausted two bounded revisions.")
+    lock = {"schema_version": "Storyboard/1", "bundle_sha256": digest(bundle),
+            "intake_sha256": digest(read(out / "story-intake.json")),
+            "author_sha256": digest(read(out / f"author-{revision:02d}.json")),
+            "critique_sha256": digest(critique), "draft": draft, "render_payload_sha256": digest(story)}
+    save(out / "storyboard-lock.json", lock)
+    save(out / "story.json", story)
+    checks = call("derive-review", SKILLS / "derive.md", packet, CHECKS, 1200)
+    if any(set(row["fact_ids"]) - index(content["facts"]).keys() for row in checks["requirements"]):
+        raise ValueError("review checks reference unsupported claims")
+    result = render(args, story)
+    state.update(renderer=result, render_submitted=True)
+    if result["state"] != "succeeded":
+        raise Stop("withheld", result.get("error", "Renderer did not produce a verified MP4."))
+    manifest = read(out / "manifest.json")
+    decoded, audio, _ = inspect_media(args, story, manifest)
+    seen = visual_windows(args, story, manifest, decoded, include_previous=False)
+    delivered = []
+    for i, (cue, image) in enumerate(zip(decoded["cues"], seen, strict=True)):
+        end = decoded["cues"][i+1]["seconds"] if i+1 < len(seen) else decoded["duration"]
+        heard = "".join(w["word"] for w in audio if cue["seconds"] <= (w["start"]+w["end"])/2 < end)
+        delivered.append({"beat_id": cue["id"], "seconds": cue["seconds"], "observed_pixels": image, "asr": heard})
+    review = call("delivered-review", SKILLS / "media.md", {"requirements": checks["requirements"],
+                   "objective": request["objective"], "delivered": delivered}, MEDIA_REVIEW, 1650)
+    by_beat, required = {row["beat_id"]: row for row in delivered}, index(checks["requirements"])
+    if any(f["beat_id"] not in by_beat or f["requirement_id"] not in required for f in review["findings"]):
+        raise ValueError("whole-film verdict cites an unobserved beat or undefined requirement")
+    if review["status"] == "draft_ready" and {f["requirement_id"] for f in review["findings"]} != required.keys():
+        raise ValueError("whole-film review lacks affirmative findings for every requirement")
+    verdict = {**review, "mp4_sha256": decoded["video_sha256"], "manifest_sha256": digest(manifest),
+               "storyboard_sha256": digest(lock), "brief_sha256": digest(bundle["brief"]), "requirements": checks,
+               "timed_findings": [{**f, "seconds": by_beat[f["beat_id"]]["seconds"]} for f in review["findings"]]}
+    if verdict["mp4_sha256"] != result["download_sha256"]:
+        raise ValueError("review hash differs from the downloaded export")
+    save(out / "local-verdict.json", verdict)
+    state.update(status=review["status"], mp4_sha256=verdict["mp4_sha256"], verdict_sha256=digest(verdict),
+                 delivery_authorized=False, findings=verdict["timed_findings"])
+
+
+def run(args):
+    from storygen import ROOT
+
+    out = args.out
+    incoming = read(args.input)
+    revisions = out / "research"
+    state = {"status": "withheld", "input_sha256": digest(incoming), "render_submitted": False,
+             "delivery_authorized": False}
+    final = out / "terminal-outcome.json"
+    if final.exists():
+        if read(final)["input_sha256"] != state["input_sha256"]:
+            raise ValueError("request changed; use a new run directory")
+        print(final.read_text(), end="")
+        return
+    model = args.models / read(ROOT / "models.json")[args.model]["file"]
+    environment = {**os.environ}
+    if args.video_repo:
+        os.environ["DAILY_VIDEO_REPO"] = str(args.video_repo.resolve())
+    if args.frames_repo:
+        os.environ["DAILY_FRAMES_REPO"] = str(args.frames_repo.resolve())
+    try:
+        if incoming["schema_version"] == "TopicRequest/1":
+            validate(REQUEST, incoming)
+            done = subprocess.run([sys.executable, "-B", "-m", "briefgen", "prepare", str(args.input),
+                                   "--out", str(revisions), "--runtime", str(args.runtime),
+                                   "--weights", str(model), "--lease", str(args.lease)],
+                                  env=environment, check=True, timeout=5400, capture_output=True, text=True)
+            research = read(revisions / "terminal.json")
+            if research["status"] != "accepted":
+                raise Stop(research["status"], research["reason"])
+            bundle = read(revisions / "bundle.json")
+            if research["bundle_sha256"] != digest(bundle):
+                raise ValueError("content bundle changed after research acceptance")
+        else:
+            bundle = incoming
+        save(out / "accepted-input-bundle.json", bundle)
+        packet = evidence_packet(bundle)
+        produce(args, Calls(out, args.runtime, model, args.lease), packet, bundle, out, state)
+    except Stop as error:
+        state.update(status=error.status, reason=error.reason)
+    except TimeoutError:
+        # A recorded renderer job remains resumable in this directory.
+        if (out / "submission.json").exists():
+            raise
+        state.update(reason="A required local worker timed out.")
+    except (ValueError, RuntimeError, OSError, KeyError, URLError, subprocess.SubprocessError) as error:
+        state.update(reason=str(error), render_submitted=(out / "submission.json").exists())
+    first = out / "first-outcome.json"
+    if not first.exists():
+        save(first, state)
+    save(final, state)
+    print(final.read_text(), end="")
