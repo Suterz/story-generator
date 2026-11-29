@@ -1,0 +1,36 @@
+from argparse import Namespace
+import unittest
+from unittest.mock import patch
+
+try:
+    from researched_story import project
+except ModuleNotFoundError as error:
+    if error.name != "briefgen":
+        raise
+    project = None
+
+
+@unittest.skipIf(project is None, "requires the companion brief-generator checkout")
+class StoryboardLock(unittest.TestCase):
+    def test_projection_does_not_rewrite_and_requires_actual_cue(self):
+        request = {"objective": "Compare the visible states.",
+                   "delivery": {"duration_kind": "hard", "min_seconds": 25, "max_seconds": 65}}
+        content = {"facts": [{"id": "given"}], "visible_relationships": [{"id": "change"}]}
+        script = [{"id": "first", "text": "Here are the two states.", "fact_ids": [],
+                   "pause_after_ms": 0},
+                  {"id": "second", "text": "Now compare the centers.", "fact_ids": ["given"],
+                   "pause_after_ms": 200}]
+        beats = [{"id": "opening", "utterance_id": "first", "phrase": "Here are",
+                  "description": "Two states", "relationship_ids": [], "overlays": []},
+                 {"id": "changed", "utterance_id": "second", "phrase": "Now compare",
+                  "description": "A visible difference", "relationship_ids": ["change"], "overlays": []}]
+        candidate = {"title": "Compare two states", "script": script, "beats": beats, "chapter_two": "second"}
+        with patch("storygen.validate_native", side_effect=lambda video: video):
+            payload = project(Namespace(voice="heart"), request, content, candidate)
+            self.assertEqual([row["text"] for row in payload["script"]], [row["text"] for row in script])
+            self.assertEqual(payload["beats"][1]["parent"], "opening")
+            self.assertEqual(payload["beats"][1]["cue"]["phrase"], "Now compare")
+            self.assertEqual((payload["min_ms"], payload["max_ms"]), (25000, 65000))
+            beats[1]["phrase"] = "An unwritten phrase"
+            with self.assertRaisesRegex(ValueError, "actual opening words"):
+                project(Namespace(voice="heart"), request, content, candidate)

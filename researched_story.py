@@ -1,6 +1,6 @@
 """Independent content intake, mandatory local authoring and private MP4 review."""
 from dataclasses import dataclass
-import hashlib
+from argparse import Namespace
 import os
 from pathlib import Path
 import re
@@ -184,7 +184,6 @@ def run(args):
 
     out = args.out
     incoming = read(args.input)
-    revisions = out / "research"
     state = {"status": "withheld", "input_sha256": digest(incoming), "render_submitted": False,
              "delivery_authorized": False}
     final = out / "terminal-outcome.json"
@@ -199,35 +198,54 @@ def run(args):
         os.environ["DAILY_VIDEO_REPO"] = str(args.video_repo.resolve())
     if args.frames_repo:
         os.environ["DAILY_FRAMES_REPO"] = str(args.frames_repo.resolve())
-    try:
-        if incoming["schema_version"] == "TopicRequest/1":
-            validate(REQUEST, incoming)
-            done = subprocess.run([sys.executable, "-B", "-m", "briefgen", "prepare", str(args.input),
-                                   "--out", str(revisions), "--runtime", str(args.runtime),
-                                   "--weights", str(model), "--lease", str(args.lease)],
-                                  env=environment, check=True, timeout=5400, capture_output=True, text=True)
-            research = read(revisions / "terminal.json")
-            if research["status"] != "accepted":
-                raise Stop(research["status"], research["reason"])
-            bundle = read(revisions / "bundle.json")
-            if research["bundle_sha256"] != digest(bundle):
-                raise ValueError("content bundle changed after research acceptance")
-        else:
-            bundle = incoming
-        save(out / "accepted-input-bundle.json", bundle)
-        packet = evidence_packet(bundle)
-        produce(args, Calls(out, args.runtime, model, args.lease), packet, bundle, out, state)
-    except Stop as error:
-        state.update(status=error.status, reason=error.reason)
-    except TimeoutError:
-        # A recorded renderer job remains resumable in this directory.
-        if (out / "submission.json").exists():
-            raise
-        state.update(reason="A required local worker timed out.")
-    except (ValueError, RuntimeError, OSError, KeyError, URLError, subprocess.SubprocessError) as error:
-        state.update(reason=str(error), render_submitted=(out / "submission.json").exists())
     first = out / "first-outcome.json"
-    if not first.exists():
-        save(first, state)
+    base = state.copy()
+    for attempt in (1, 2):
+        stage = out if attempt == 1 else out / "upstream-repair"
+        if attempt == 1 and first.exists():
+            state = read(first)
+        else:
+            previous = state.get("findings", [])
+            state = {**base, "attempt": attempt, "path": str(stage)}
+            stage.mkdir(exist_ok=True)
+            stage_args = Namespace(**{**vars(args), "out": stage})
+            try:
+                if incoming["schema_version"] == "TopicRequest/1":
+                    validate(REQUEST, incoming)
+                    revisions = stage / "research"
+                    command = [sys.executable, "-B", "-m", "briefgen", "prepare", str(args.input),
+                               "--out", str(revisions), "--runtime", str(args.runtime),
+                               "--weights", str(model), "--lease", str(args.lease)]
+                    if attempt > 1:
+                        feedback = stage / "upstream-finding.json"
+                        save(feedback, previous)
+                        command.extend(["--feedback", str(feedback)])
+                    done = subprocess.run(command, env=environment, check=True, timeout=5400,
+                                          capture_output=True, text=True)
+                    import json
+                    research = json.loads(done.stdout)
+                    if research["status"] != "accepted":
+                        raise Stop(research["status"], research["reason"])
+                    bundle = read(revisions / "bundle.json")
+                    if research["bundle_sha256"] != digest(bundle):
+                        raise ValueError("content bundle changed after research acceptance")
+                else:
+                    bundle = incoming
+                packet = evidence_packet(bundle)
+                save(stage / "input-bundle.json", bundle)
+                produce(stage_args, Calls(stage, args.runtime, model, args.lease), packet, bundle, stage, state)
+            except Stop as error:
+                state.update(status=error.status, reason=error.reason)
+            except TimeoutError:
+                # A recorded renderer job remains resumable in this directory.
+                if (stage / "submission.json").exists():
+                    raise
+                state.update(reason="A required local worker timed out.")
+            except (ValueError, RuntimeError, OSError, KeyError, URLError, subprocess.SubprocessError) as error:
+                state.update(reason=str(error), render_submitted=(stage / "submission.json").exists())
+            if attempt == 1:
+                save(first, state)
+        if state["status"] != "brief_repair_required" or incoming["schema_version"] != "TopicRequest/1":
+            break
     save(final, state)
     print(final.read_text(), end="")
