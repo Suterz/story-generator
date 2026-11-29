@@ -41,5 +41,5 @@ class StoryboardLock(unittest.TestCase):
             self.assertEqual(payload["beats"][1]["cue"]["phrase"], "Now compare")
             self.assertEqual((payload["min_ms"], payload["max_ms"]), (25000, 65000))
             beats[1]["phrase"] = "An unwritten phrase"
-            with self.assertRaisesRegex(ValueError, "actual opening words"):
+            with self.assertRaisesRegex(ValueError, "occur verbatim exactly once"):
                 project(Namespace(voice="heart"), request, content, candidate)

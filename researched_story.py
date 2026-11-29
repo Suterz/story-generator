@@ -109,9 +109,13 @@ def project(args, request, content, draft):
         phrase = beat["phrase"].strip()
         cue_words = re.findall(r"\b[\w'-]+\b", phrase.casefold())
         words = re.findall(r"\b[\w'-]+\b", script[uid]["text"].casefold())
-        if not cue_words or words[:len(cue_words)] != cue_words:
-            raise ValueError(f"{beat['id']}: use the actual opening words of its utterance")
-        positions.append(order.index(uid))
+        occurrences = [offset for offset in range(len(words)) if words[offset:offset+len(cue_words)] == cue_words]
+        if not i:
+            positions.append((order.index(uid), -1))
+        elif len(occurrences) != 1 or not cue_words:
+            raise ValueError(f"{beat['id']}: cue must occur verbatim exactly once in its utterance")
+        else:
+            positions.append((order.index(uid), occurrences[0]))
         panel = {"op": "new_scene" if i == 0 else "overlay_only", "scene_id": "paper",
                  "objective": beat["description"], "instruction": beat["description"],
                  "overlays": overlays, "retry_budget": 0}
@@ -120,8 +124,8 @@ def project(args, request, content, draft):
         timeline.append({"id": beat["id"],
                          "cue": {"ms": 0} if not i else {"utterance_id": uid, "phrase": phrase, "occurrence": 1},
                          "panel": panel, **({"parent": list(beats)[i-1]} if i else {})})
-    if positions[0] != 0 or positions != sorted(set(positions)):
-        raise ValueError("visual beats must advance through distinct utterances from the opening")
+    if positions[0] != (0, -1) or positions != sorted(set(positions)):
+        raise ValueError("visual beats must advance through distinct spoken cues from the opening")
     delivery = request["delivery"]
     min_ms, max_ms = 20000, 300000
     if delivery["duration_kind"] == "hard":
@@ -264,11 +268,6 @@ def run(args):
     state = {"status": "withheld", "input_sha256": digest(incoming), "render_submitted": False,
              "delivery_authorized": False}
     final = out / "terminal-outcome.json"
-    if final.exists():
-        if read(final)["input_sha256"] != state["input_sha256"]:
-            raise ValueError("request changed; use a new run directory")
-        print(final.read_text(), end="")
-        return
     model = args.models / read(ROOT / "models.json")[args.model]["file"]
     brief_root = Path(briefgen.__file__).resolve().parent.parent
     configuration = {"input_sha256": state["input_sha256"], "model": args.model, "voice": args.voice,
@@ -282,10 +281,11 @@ def run(args):
                      "broker_mode": "socket" if os.getenv("BRIEFGEN_BROKER_SOCKET") else "local",
                      "publishers_sha256": digest(os.getenv("DAILY_PUBLISHERS", "")),
                      "index_hosts_sha256": digest(os.getenv("BRIEFGEN_INDEX_HOSTS", ""))}
+    repositories = {name: path for name, path in (("story", ROOT), ("brief", brief_root),
+                    ("frames", args.frames_repo), ("video", args.video_repo)) if path is not None}
     configuration["commits"] = {
         name: subprocess.check_output(["git", "-C", path, "rev-parse", "HEAD"], text=True).strip()
-        for name, path in (("story", ROOT), ("brief", brief_root), ("frames", args.frames_repo),
-                           ("video", args.video_repo)) if path is not None
+        for name, path in repositories.items()
     }
     configuration["runtime_sha256"] = sha(args.runtime) if args.runtime.is_file() else None
     config_path = out / "workflow-config.json"
@@ -293,6 +293,11 @@ def run(args):
         raise ValueError("workflow configuration changed; use a new run directory")
     save(config_path, configuration)
     state["configuration_sha256"] = digest(configuration)
+    if final.exists():
+        if read(final)["input_sha256"] != state["input_sha256"]:
+            raise ValueError("request changed; use a new run directory")
+        print(final.read_text(), end="")
+        return
     environment = {**os.environ}
     if args.video_repo:
         os.environ["DAILY_VIDEO_REPO"] = str(args.video_repo.resolve())
@@ -310,6 +315,20 @@ def run(args):
             stage.mkdir(exist_ok=True)
             stage_args = Namespace(**{**vars(args), "out": stage})
             try:
+                if freeze := os.getenv("RESEARCHED_FREEZE"):
+                    frozen = read(Path(freeze))
+                    if set(repositories) != {"brief", "story", "frames", "video"}:
+                        raise ValueError("a researched freeze requires the four repository checkouts")
+                    if frozen["configuration"] != {k: v for k, v in configuration.items() if k != "input_sha256"}:
+                        raise ValueError("execution settings differ from the researched freeze")
+                    for path in repositories.values():
+                        dirty = subprocess.check_output(["git", "--no-optional-locks", "-C", path,
+                                                         "status", "--porcelain"], text=True)
+                        if dirty:
+                            raise ValueError(f"research freeze requires a clean checkout: {path}")
+                    if not frozen["files"] or any(sha(Path(path)) != expected for path, expected in frozen["files"].items()):
+                        raise ValueError("a pinned model, runtime or voice reference differs from the researched freeze")
+                    state["freeze_sha256"] = digest(frozen)
                 if is_request:
                     if not args.topic_request:
                         validate(REQUEST, incoming)
