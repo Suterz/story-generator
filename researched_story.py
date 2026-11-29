@@ -89,7 +89,8 @@ def project(args, request, content, draft):
         "script": [{k: v for k, v in row.items() if k != "fact_ids"} | {"caption": row["text"]}
                    for row in script.values()],
         "beats": timeline, "chapter_starts": [order[0], draft["chapter_two"]],
-        "min_ms": min_ms, "max_ms": max_ms, "voice_profile": args.voice, "lesson_contract": "daily/3",
+        "min_ms": min_ms, "max_ms": max_ms, "voice_profile": args.voice, "lesson_contract": "research/1",
+        "storyboard_sha256": "0" * 64,
     })
 
 
@@ -151,7 +152,9 @@ def produce(args, call, packet, bundle, out, state):
     lock = {"schema_version": "Storyboard/1", "bundle_sha256": digest(bundle),
             "intake_sha256": digest(read(out / "story-intake.json")),
             "author_sha256": digest(read(out / f"author-{revision:02d}.json")),
-            "critique_sha256": digest(critique), "draft": draft, "render_payload_sha256": digest(story)}
+            "critique_sha256": digest(critique), "draft": draft,
+            "render_payload_sha256": digest({k: v for k, v in story.items() if k != "storyboard_sha256"})}
+    story["storyboard_sha256"] = digest(lock)
     save(out / "storyboard-lock.json", lock)
     save(out / "story.json", story)
     checks = call("derive-review", SKILLS / "derive.md", packet, CHECKS, 1200)
@@ -162,6 +165,8 @@ def produce(args, call, packet, bundle, out, state):
     if result["state"] != "succeeded":
         raise Stop("withheld", result.get("error", "Renderer did not produce a verified MP4."))
     manifest = read(out / "manifest.json")
+    if manifest.get("storyboard_sha256") != story["storyboard_sha256"]:
+        raise ValueError("render manifest does not identify the approved storyboard")
     decoded, audio, _ = inspect_media(args, story, manifest)
     seen = visual_windows(args, story, manifest, decoded, include_previous=False)
     delivered = []

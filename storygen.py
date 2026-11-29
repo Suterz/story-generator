@@ -822,7 +822,7 @@ def render(args, story):
     receipt = out / "submission.json"
     base = args.video_url.rstrip("/")
     info = {"key": key, "digest": digest, "endpoint": base}
-    route = ("/v2/lessons" if story.get("lesson_contract") == "daily/3" else
+    route = ("/v2/lessons" if story.get("lesson_contract") in {"daily/3", "research/1"} else
              "/v2/openings" if story.get("opening_preview") else
              "/v2/episodes" if "chapter_starts" in story else "/v2/renders")
     if receipt.exists():
