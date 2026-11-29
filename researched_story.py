@@ -11,7 +11,7 @@ from urllib.error import URLError
 
 import briefgen
 from briefgen.contracts import (CRITIQUE, ID, IDS, REQUEST, TEXT, check_brief, choices,
-                                digest, index, obj, read, save, seq, validate)
+                                digest, index, obj, read, request_input, save, seq, validate)
 from briefgen.runtime import Calls, sha
 
 SKILLS = Path(__file__).resolve().parent / "skills/researched-writer/v1"
@@ -195,7 +195,8 @@ def run(args):
     from storygen import ROOT
 
     out = args.out
-    incoming = read(args.input)
+    incoming = request_input(args.input, args.topic_request)
+    is_request = incoming["schema_version"] in {"TopicRequest/1", "TopicRequestText/1"}
     state = {"status": "withheld", "input_sha256": digest(incoming), "render_submitted": False,
              "delivery_authorized": False}
     final = out / "terminal-outcome.json"
@@ -210,6 +211,8 @@ def run(args):
                      "endpoint": args.video_url, "runtime": str(args.runtime.resolve()),
                      "model_file": str(model.resolve()),
                      "author_runtime": os.getenv("RESEARCHED_AUTHOR_RUNTIME"),
+                     "synthesis_skill": os.getenv("BRIEFGEN_SYNTHESIS_SKILL", "v1"),
+                     "passage_skill": os.getenv("BRIEFGEN_PASSAGE_SKILL", "v1"),
                      "broker_mode": "socket" if os.getenv("BRIEFGEN_BROKER_SOCKET") else "local",
                      "publishers_sha256": digest(os.getenv("DAILY_PUBLISHERS", "")),
                      "index_hosts_sha256": digest(os.getenv("BRIEFGEN_INDEX_HOSTS", ""))}
@@ -241,12 +244,15 @@ def run(args):
             stage.mkdir(exist_ok=True)
             stage_args = Namespace(**{**vars(args), "out": stage})
             try:
-                if incoming["schema_version"] == "TopicRequest/1":
-                    validate(REQUEST, incoming)
+                if is_request:
+                    if not args.topic_request:
+                        validate(REQUEST, incoming)
                     revisions = stage / "research"
                     command = [sys.executable, "-B", "-m", "briefgen", "prepare", str(args.input),
                                "--out", str(revisions), "--runtime", str(args.runtime),
                                "--weights", str(model), "--lease", str(args.lease)]
+                    if args.topic_request:
+                        command.append("--text")
                     if attempt > 1:
                         feedback = stage / "upstream-finding.json"
                         save(feedback, previous)
@@ -275,7 +281,7 @@ def run(args):
                 state.update(reason=str(error), render_submitted=(stage / "submission.json").exists())
             if attempt == 1:
                 save(first, state)
-        if state["status"] != "brief_repair_required" or incoming["schema_version"] != "TopicRequest/1":
+        if state["status"] != "brief_repair_required" or not is_request:
             break
     save(final, state)
     print(final.read_text(), end="")

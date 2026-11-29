@@ -885,6 +885,7 @@ def main():
                                                 "advancing-no-copy-v6", "advancing-grounded-v7",
                                                 "advancing-verified-meters-v8"),
                    default="historical")
+    p.add_argument("--topic-request", action="store_true", help="read the input as informal topic notes")
     p.add_argument("--require-ready-brief", action="store_true",
                    help="use shared production readiness checks rather than the experimental legacy path")
     p.add_argument("--episode-skill", choices=("routed", "baseline", "entities", "purpose", "continuity",
@@ -911,7 +912,8 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             if (args.command == "run" and args.input.is_file() and not args.raw_text
-                    and read(args.input).get("schema_version") in {"TopicRequest/1", "BriefBundle/1"}):
+                    and (args.topic_request or read(args.input).get("schema_version")
+                         in {"TopicRequest/1", "BriefBundle/1"})):
                 from researched_story import run as run_researched
 
                 run_researched(args)
