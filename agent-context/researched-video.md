@@ -1,5 +1,20 @@
 # Researched video staging
 
+## 2026-11-29 — Locate the earliest failed handoff
+
+- Sentence-boundary evidence retrieval on the same CCNY document recovered
+  the causal passage, and the live shadow brief passed synthesis and the
+  first-time reader check. The first authored presentation then referenced
+  a spoken line that did not exist. Version 8 nests visual-beat annotations
+  in the authored lines, while the compiler still independently rejects
+  missing, ambiguous, or out-of-order cue phrases. The model still decides
+  when to show each visual.
+- The previous shadow layouts repeatedly used a symmetric target when they
+  meant to show one open ray and one blocked ray. The authored screen can
+  now request a physically checked nearby partially lit point. Two shifted
+  geometry controls pass with matching ray receipts; fixed symmetric
+  targets and the subpixel negative remain withheld.
+
 ## 2026-11-29 — Public-path replay
 
 - `PYTHONPATH=~/git/brief-generator` enables `storygen.py run` on
