@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 try:
-    from researched_story import project
+    from researched_story import mark_overlay, observed_arithmetic, project
 except ModuleNotFoundError as error:
     if error.name != "briefgen":
         raise
@@ -12,6 +12,15 @@ except ModuleNotFoundError as error:
 
 @unittest.skipIf(project is None, "requires the companion brief-generator checkout")
 class StoryboardLock(unittest.TestCase):
+    def test_compact_mark_compiles_without_changing_its_endpoints(self):
+        self.assertEqual(mark_overlay("line|.2|.3|.7|.5|accent"),
+                         {"type": "segment", "from": [.2, .3], "to": [.7, .5], "ink": "accent"})
+        with self.assertRaisesRegex(ValueError, "unrecognized"):
+            mark_overlay("arrow somehow")
+    def test_visually_transcribed_equations_get_exact_checks(self):
+        self.assertEqual([row["correct"] for row in observed_arithmetic("75/100 = 95%; 48÷60 = 80%")],
+                         [False, True])
+        self.assertTrue(observed_arithmetic("3 / 8 = 37.5%")[0]["correct"])
     def test_projection_does_not_rewrite_and_requires_actual_cue(self):
         request = {"objective": "Compare the visible states.",
                    "delivery": {"duration_kind": "hard", "min_seconds": 25, "max_seconds": 65}}

@@ -1,6 +1,7 @@
 """Independent content intake, mandatory local authoring and private MP4 review."""
 from dataclasses import dataclass
 from argparse import Namespace
+from fractions import Fraction
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,10 @@ CANDIDATE = obj(title=TEXT, voice_direction=TEXT, script=seq(UTTERANCE, 3, 13),
 COMPACT_BEAT = {**BEAT, "properties": {**BEAT["properties"], "overlays": seq(MARK, 1, 8)}}
 COMPACT_CANDIDATE = {**CANDIDATE, "properties": {**CANDIDATE["properties"],
                      "beats": seq(COMPACT_BEAT, 3, 5), "script": seq(UTTERANCE, 3, 8)}}
+MARK_BEAT = obj(id=ID, utterance_id=ID, phrase=TEXT, description=TEXT,
+                relationship_ids=seq(ID), marks=seq(TEXT, 1, 10))
+MARK_CANDIDATE = obj(title=TEXT, voice_direction=TEXT, script=seq(UTTERANCE, 3, 8),
+                     beats=seq(MARK_BEAT, 3, 5))
 CHECKS = obj(requirements=seq(obj(id=ID, question=TEXT, fact_ids=IDS), 1, 12))
 MEDIA_REVIEW = obj(status=choices("draft_ready", "withheld"),
                    findings=seq(obj(requirement_id=ID, beat_id=ID,
@@ -43,13 +48,46 @@ class Stop(Exception):
     reason: str
 
 
+def observed_arithmetic(observation):
+    equations = []
+    value = r"(\d+(?:\.\d+)?)"
+    for match in re.finditer(rf"(?<![\w.]){value}\s*[/÷]\s*{value}\s*=\s*{value}\s*%", observation):
+        numerator, denominator, stated = map(Fraction, match.groups())
+        actual = numerator * 100 / denominator if denominator else None
+        equations.append({"shown": match.group(), "checked_percent": str(actual) if actual is not None else None,
+                          "correct": actual == stated})
+    return equations
+
+
+def mark_overlay(mark):
+    parts = mark.split("|")
+    kind = parts[0].strip()
+    args = [part.strip() for part in parts[1:]]
+    if kind == "text" and len(args) == 3:
+        x, y, label = args
+        if not label:
+            raise ValueError("empty authored label")
+        return {"type": "text", "at": [float(x), float(y)], "text": label}
+    if len(args) == 5:
+        x, y, u, v, ink = args
+        if ink not in {"ink", "accent", "pale"}:
+            raise ValueError("unknown diagram ink")
+        first, second = [float(x), float(y)], [float(u), float(v)]
+        if kind == "line":
+            return {"type": "segment", "from": first, "to": second, "ink": ink}
+        if kind in {"disc", "rect"}:
+            return {"type": "shape", "shape": kind, "at": first, "extent": second, "ink": ink}
+    raise ValueError(f"unrecognized authored diagram command: {mark[:80]}")
+
+
 def project(args, request, content, draft):
     from storygen import validate_native
 
     script, beats = index(draft["script"]), index(draft["beats"])
     facts = index(content["facts"])
     relationships = index(content["visible_relationships"])
-    if draft["chapter_two"] not in list(script)[1:]:
+    chapter_two = draft.get("chapter_two", list(script)[len(script)//2])
+    if chapter_two not in list(script)[1:]:
         raise ValueError("choose the start of a later speech group")
     if any(set(line["fact_ids"]) - facts.keys() for line in script.values()):
         raise ValueError("an utterance introduces an undefined fact")
@@ -62,7 +100,8 @@ def project(args, request, content, draft):
     positions = []
     timeline = []
     for i, beat in enumerate(beats.values()):
-        if len({digest(item) for item in beat["overlays"]}) != len(beat["overlays"]):
+        overlays = [mark_overlay(mark) for mark in beat["marks"]] if "marks" in beat else beat["overlays"]
+        if len({digest(item) for item in overlays}) != len(overlays):
             raise ValueError(f"{beat['id']}: repeated identical marks obscure the evidence")
         uid = beat["utterance_id"]
         if uid not in script:
@@ -75,7 +114,7 @@ def project(args, request, content, draft):
         positions.append(order.index(uid))
         panel = {"op": "new_scene" if i == 0 else "overlay_only", "scene_id": "paper",
                  "objective": beat["description"], "instruction": beat["description"],
-                 "overlays": beat["overlays"], "retry_budget": 0}
+                 "overlays": overlays, "retry_budget": 0}
         if not i:
             panel["paper_scene"] = True
         timeline.append({"id": beat["id"],
@@ -93,7 +132,7 @@ def project(args, request, content, draft):
                    "visual_signature": "Original portrait educational diagram. Warm paper, dark plum ink, gold accents, sparse typography."},
         "script": [{k: v for k, v in row.items() if k != "fact_ids"} | {"caption": row["text"]}
                    for row in script.values()],
-        "beats": timeline, "chapter_starts": [order[0], draft["chapter_two"]],
+        "beats": timeline, "chapter_starts": [order[0], chapter_two],
         "min_ms": min_ms, "max_ms": max_ms, "voice_profile": args.voice, "lesson_contract": "research/1",
         "storyboard_sha256": "0" * 64,
     })
@@ -135,14 +174,15 @@ def produce(args, call, packet, bundle, out, state):
         if not author.runtime.is_file():
             raise Stop("withheld", "The required local storyteller runtime is unavailable.")
     writer_version = os.getenv("RESEARCHED_WRITER_SKILL", "v1")
-    if writer_version not in {"v1", "v2"}:
+    schemas = {"v1": CANDIDATE, "v2": COMPACT_CANDIDATE, "v3": MARK_CANDIDATE}
+    if writer_version not in schemas:
         raise ValueError("unknown storyteller skill version")
     feedback = []
     for revision in (1, 2, 3):
         try:
             draft = author(f"author-{revision:02d}", SKILLS.parent / writer_version / "SKILL.md",
                            {**author_packet, "required_repairs": feedback},
-                           CANDIDATE if writer_version == "v1" else COMPACT_CANDIDATE, 3400)
+                           schemas[writer_version], 3400)
         except ValueError as error:
             feedback = [{"kind": "editorial", "location": "writer output",
                          "observation": str(error), "correction": "Return a complete compact storyboard."}]
@@ -191,22 +231,28 @@ def produce(args, call, packet, bundle, out, state):
     for i, (cue, image) in enumerate(zip(decoded["cues"], seen, strict=True)):
         end = decoded["cues"][i+1]["seconds"] if i+1 < len(seen) else decoded["duration"]
         heard = "".join(w["word"] for w in audio if cue["seconds"] <= (w["start"]+w["end"])/2 < end)
-        delivered.append({"beat_id": cue["id"], "seconds": cue["seconds"], "observed_pixels": image, "asr": heard})
-    review = call("delivered-review", SKILLS / "media.md", {"requirements": checks["requirements"],
+        delivered.append({"beat_id": cue["id"], "seconds": cue["seconds"], "observed_pixels": image, "asr": heard,
+                          "arithmetic": observed_arithmetic(image)})
+    review = call("delivered-review", SKILLS.parent / "v2/media.md", {"requirements": checks["requirements"],
                    "objective": request["objective"], "delivered": delivered}, MEDIA_REVIEW, 1650)
     by_beat, required = {row["beat_id"]: row for row in delivered}, index(checks["requirements"])
     if any(f["beat_id"] not in by_beat or f["requirement_id"] not in required for f in review["findings"]):
         raise ValueError("whole-film verdict cites an unobserved beat or undefined requirement")
     if review["status"] == "draft_ready" and {f["requirement_id"] for f in review["findings"]} != required.keys():
         raise ValueError("whole-film review lacks affirmative findings for every requirement")
+    conflicts = [{"beat_id": row["beat_id"], "seconds": row["seconds"], **check}
+                 for row in delivered for check in row["arithmetic"] if not check["correct"]]
+    if conflicts:
+        review["status"] = "withheld"
     verdict = {**review, "mp4_sha256": decoded["video_sha256"], "manifest_sha256": digest(manifest),
                "storyboard_sha256": digest(lock), "brief_sha256": digest(bundle["brief"]), "requirements": checks,
+               "arithmetic_conflicts": conflicts,
                "timed_findings": [{**f, "seconds": by_beat[f["beat_id"]]["seconds"]} for f in review["findings"]]}
     if verdict["mp4_sha256"] != result["download_sha256"]:
         raise ValueError("review hash differs from the downloaded export")
     save(out / "local-verdict.json", verdict)
     state.update(status=review["status"], mp4_sha256=verdict["mp4_sha256"], verdict_sha256=digest(verdict),
-                 delivery_authorized=False, findings=verdict["timed_findings"])
+                 delivery_authorized=False, findings=verdict["timed_findings"], arithmetic_conflicts=conflicts)
 
 
 def run(args):
