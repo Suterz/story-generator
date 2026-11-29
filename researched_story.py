@@ -58,6 +58,14 @@ RESOLVED_LAYOUT = {"anyOf": [EXACT_LAYOUT["anyOf"][0], EXACT_LAYOUT["anyOf"][2],
 BAND_LAYOUT = {"anyOf": [*RESOLVED_LAYOUT["anyOf"],
                           obj(kind=choices("shadow-bands"), scene=seq({"type": "number"}, 6, 6),
                               widths=seq({"type": "number"}, 2, 2), labels=seq(TEXT, 2, 2))]}
+NORM = {"type": "number", "minimum": 0.02, "maximum": 0.98}
+TYPED_MARK = {"anyOf": [
+    obj(form=choices("text"), points=seq(NORM, 2, 2), label=TEXT, ink=choices("ink", "accent", "pale")),
+    obj(form=choices("line", "disc", "rect"), points=seq(NORM, 4, 4), label=choices(""),
+        ink=choices("ink", "accent", "pale")),
+]}
+TYPED_BAND_LAYOUT = {"anyOf": [obj(kind=choices("shapes"), shapes=seq(TYPED_MARK, 1, 9)),
+                                *BAND_LAYOUT["anyOf"][1:]]}
 NUMBERED_PLAN = obj(title=TEXT, voice_direction=TEXT,
                     script=seq(obj(text=TEXT, fact_ids=seq(ID),
                                    pause_after_ms=UTTERANCE["properties"]["pause_after_ms"]), 3, 8),
@@ -316,7 +324,7 @@ def produce(args, call, packet, bundle, out, state):
     writer_version = os.getenv("RESEARCHED_WRITER_SKILL", "v1")
     schemas = {"v1": CANDIDATE, "v2": COMPACT_CANDIDATE, "v3": MARK_CANDIDATE,
                "v4": PLAN_CANDIDATE, "v5": NUMBERED_PLAN, "v6": NUMBERED_PLAN, "v7": NUMBERED_PLAN,
-               "v8": INLINE_PLAN, "v9": INLINE_PLAN}
+               "v8": INLINE_PLAN, "v9": INLINE_PLAN, "v10": INLINE_PLAN}
     if writer_version not in schemas:
         raise ValueError("unknown storyteller skill version")
     feedback = []
@@ -328,11 +336,11 @@ def produce(args, call, packet, bundle, out, state):
                 prompt["previous_presentation"] = {"script": previous["script"],
                          "visual_sequence": [{k: v for k, v in beat.items() if k not in {"marks", "overlays", "rays"}}
                                              for beat in previous["beats"]]}
-            narrative_version = {"v6": "v5", "v7": "v5", "v9": "v8"}.get(writer_version, writer_version)
+            narrative_version = {"v6": "v5", "v7": "v5", "v9": "v8", "v10": "v8"}.get(writer_version, writer_version)
             draft = author(f"author-{revision:02d}", SKILLS.parent / narrative_version / "SKILL.md",
                            prompt, bound_story_schema(schemas[writer_version], content), 3400)
-            if writer_version in {"v4", "v5", "v6", "v7", "v8", "v9"}:
-                if writer_version in {"v8", "v9"}:
+            if writer_version in {"v4", "v5", "v6", "v7", "v8", "v9", "v10"}:
+                if writer_version in {"v8", "v9", "v10"}:
                     draft = inline_to_numbered(draft)
                 if writer_version != "v4":
                     draft = number_plan(draft)
@@ -343,9 +351,10 @@ def produce(args, call, packet, bundle, out, state):
                 missing = index(content["visible_relationships"]).keys() - declared
                 if missing:
                     raise ValueError("presentation has no beat for approved relationships: " + ", ".join(sorted(missing)))
-                layout_version = "v7" if writer_version == "v8" else writer_version
-                panel_schema = {"v5": PANEL_LAYOUT, "v6": EXACT_LAYOUT, "v7": RESOLVED_LAYOUT, "v9": BAND_LAYOUT}
-                layout_schema = LAYOUT if writer_version == "v4" else obj(**dict.fromkeys(plans, panel_schema[layout_version]))
+                layout_version = {"v8": "v7", "v10": "v9"}.get(writer_version, writer_version)
+                panel_schema = {"v5": PANEL_LAYOUT, "v6": EXACT_LAYOUT, "v7": RESOLVED_LAYOUT, "v8": RESOLVED_LAYOUT,
+                                "v9": BAND_LAYOUT, "v10": TYPED_BAND_LAYOUT}
+                layout_schema = LAYOUT if writer_version == "v4" else obj(**dict.fromkeys(plans, panel_schema[writer_version]))
                 layout = author(f"author-layout-{revision:02d}", SKILLS.parent / layout_version / "layout.md",
                                 {"presentation": draft, "approved_relationships": content["visible_relationships"],
                                  "approved_facts": content["facts"],
@@ -354,7 +363,7 @@ def produce(args, call, packet, bundle, out, state):
                           if writer_version == "v4" else layout)
                 if panels.keys() != plans.keys():
                     raise ValueError("authored visual layouts do not match the model's beat IDs")
-                if writer_version in {"v6", "v7", "v8", "v9"}:
+                if writer_version in {"v6", "v7", "v8", "v9", "v10"}:
                     draft = {**draft, "beats": [{**beat, **compile_layout(panels[beat["id"]])}
                                                for beat in draft["beats"]]}
                 else:
@@ -400,7 +409,7 @@ def produce(args, call, packet, bundle, out, state):
             "reader_bridge_sha256": (digest(read(out / "reader-bridge.json")) if intake_version == "v4" else None),
             "author_sha256": digest(read(out / f"author-{revision:02d}.json")),
             "layout_author_sha256": (digest(read(out / f"author-layout-{revision:02d}.json"))
-                                     if writer_version in {"v4", "v5", "v6", "v7", "v8", "v9"} else None),
+                                     if writer_version in {"v4", "v5", "v6", "v7", "v8", "v9", "v10"} else None),
             "critique_sha256": digest(critique), "draft": draft,
             "render_payload_sha256": digest({k: v for k, v in story.items() if k != "storyboard_sha256"})}
     story["storyboard_sha256"] = digest(lock)

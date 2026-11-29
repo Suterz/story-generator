@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 try:
-    from researched_story import (EXACT_LAYOUT, NUMBERED_PLAN, bound_story_schema, check_meter_measurements, compile_layout,
+    from researched_story import (EXACT_LAYOUT, NUMBERED_PLAN, TYPED_MARK, bound_story_schema, check_meter_measurements, compile_layout,
                                   inline_to_numbered, mark_overlay, number_plan, observed_arithmetic, project)
     from briefgen.contracts import validate
 except ModuleNotFoundError as error:
@@ -14,6 +14,12 @@ except ModuleNotFoundError as error:
 
 @unittest.skipIf(project is None, "requires the companion brief-generator checkout")
 class StoryboardLock(unittest.TestCase):
+    def test_text_cannot_have_the_geometry_of_a_line(self):
+        item = {"form": "text", "points": [.2, .4], "label": "Wall", "ink": "ink"}
+        validate(TYPED_MARK, item)
+        with self.assertRaises(ValueError):
+            validate(TYPED_MARK, {**item, "points": [.2, .4, .5, .6]})
+        validate(TYPED_MARK, {"form": "line", "points": [.2, .4, .5, .6], "label": "", "ink": "ink"})
     def test_meter_cannot_add_an_uncited_numeric_label(self):
         diagram = {"meters": [{"object": "Reservoir", "readings": [{"display": "12 L"}]}]}
         check_meter_measurements(diagram, {"given": {"proposition": "Reservoir contains 12 L."}})
