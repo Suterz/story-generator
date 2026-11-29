@@ -198,7 +198,8 @@ def produce(args, call, packet, bundle, out, state):
         except ValueError as error:
             feedback.append({"kind": "editorial", "location": "storyboard",
                              "observation": str(error), "correction": "Repair the authored geometry or cue."})
-        critique = call(f"story-critique-{revision:02d}", SKILLS / "critique.md",
+        critique_skill = SKILLS / "critique.md" if writer_version == "v1" else SKILLS.parent / "v2/critique.md"
+        critique = call(f"story-critique-{revision:02d}", critique_skill,
                         {**author_packet, "draft": draft}, CRITIQUE, 1350)
         feedback.extend(critique["findings"])
         save(out / f"story-decision-{revision:02d}.json", {"status": "repair" if feedback else "accepted",
