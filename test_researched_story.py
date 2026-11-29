@@ -3,7 +3,8 @@ import unittest
 from unittest.mock import patch
 
 try:
-    from researched_story import (EXACT_LAYOUT, NUMBERED_PLAN, TYPED_MARK, bound_story_schema, check_meter_measurements, compile_layout,
+    from researched_story import (EXACT_LAYOUT, NUMBERED_PLAN, TYPED_MARK, bound_story_schema,
+                                  check_distinct_visible_beats, check_meter_measurements, compile_layout,
                                   inline_to_numbered, mark_overlay, number_plan, observed_arithmetic, project)
     from briefgen.contracts import validate
 except ModuleNotFoundError as error:
@@ -14,6 +15,11 @@ except ModuleNotFoundError as error:
 
 @unittest.skipIf(project is None, "requires the companion brief-generator checkout")
 class StoryboardLock(unittest.TestCase):
+    def test_a_relabelled_identical_panel_cannot_count_as_a_visible_change(self):
+        panel = {"overlays": [{"type": "text", "text": "Stage A"}]}
+        with self.assertRaisesRegex(ValueError, "repeats the preceding drawing"):
+            check_distinct_visible_beats([{"id": "opening", "panel": panel},
+                                          {"id": "change", "panel": {**panel, "instruction": "A change"}}])
     def test_text_cannot_have_the_geometry_of_a_line(self):
         item = {"form": "text", "points": [.2, .4], "label": "Wall", "ink": "ink"}
         validate(TYPED_MARK, item)
@@ -67,7 +73,8 @@ class StoryboardLock(unittest.TestCase):
         beats = [{"id": "opening", "utterance_id": "first", "phrase": "Here are",
                   "description": "Two states", "relationship_ids": [], "overlays": []},
                  {"id": "changed", "utterance_id": "second", "phrase": "Now compare",
-                  "description": "A visible difference", "relationship_ids": ["change"], "overlays": []}]
+                  "description": "A visible difference", "relationship_ids": ["change"],
+                  "overlays": [{"type": "text", "text": "Changed", "at": [.5, .5]}]}]
         candidate = {"title": "Compare two states", "script": script, "beats": beats, "chapter_two": "second"}
         with patch("storygen.validate_native", side_effect=lambda video: video):
             payload = project(Namespace(voice="heart"), request, content, candidate)

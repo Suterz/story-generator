@@ -211,6 +211,17 @@ def check_meter_measurements(diagram, facts):
                                  f"unapproved measurements: {', '.join(sorted(missing))}")
 
 
+def check_distinct_visible_beats(beats):
+    last = None
+    for beat in beats:
+        panel = beat["panel"]
+        visual = (panel["daily"]["data"] if "daily" in panel else panel["overlays"])
+        current = digest(visual)
+        if current == last:
+            raise ValueError(f"{beat['id']}: authored visible change repeats the preceding drawing")
+        last = current
+
+
 def project(args, request, content, draft, evidence=None):
     from storygen import validate_native
 
@@ -263,6 +274,7 @@ def project(args, request, content, draft, evidence=None):
                          "cue": {"ms": 0} if not i else {"utterance_id": uid, "phrase": phrase, "occurrence": 1},
                          "panel": panel, **({"parent": list(beats)[i-1]} if panel["op"] == "overlay_only" else {})})
     delivery = request["delivery"]
+    check_distinct_visible_beats(timeline)
     min_ms, max_ms = 20000, 300000
     if delivery["duration_kind"] == "hard":
         min_ms, max_ms = delivery["min_seconds"]*1000, delivery["max_seconds"]*1000
@@ -435,7 +447,16 @@ def produce(args, call, packet, bundle, out, state):
     save(out / "storyboard-lock.json", lock)
     save(out / "story.json", story)
     state["storyboard_revisions"] = revision - 1
-    checks = call("derive-review", SKILLS / "derive.md", packet, CHECKS, 1200)
+    required_relationships = index(content["visible_relationships"])
+    if writer_version == "v12":
+        check_schema = obj(requirements=seq(obj(id=ID, question=TEXT, fact_ids=IDS,
+                   visual_relationship_ids=seq(choices(*required_relationships))), 1, 12))
+        checks = call("derive-review", SKILLS.parent / "v12/derive.md", packet, check_schema, 1400)
+        covered_visually = {key for check in checks["requirements"] for key in check["visual_relationship_ids"]}
+        if required_relationships.keys() - covered_visually:
+            raise ValueError("review checks do not require evidence for each essential visual relationship")
+    else:
+        checks = call("derive-review", SKILLS / "derive.md", packet, CHECKS, 1200)
     if any(set(row["fact_ids"]) - index(content["facts"]).keys() for row in checks["requirements"]):
         raise ValueError("review checks reference unsupported claims")
     result = render(args, story)
