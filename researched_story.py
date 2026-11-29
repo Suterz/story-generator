@@ -211,7 +211,7 @@ def check_meter_measurements(diagram, facts):
                                  f"unapproved measurements: {', '.join(sorted(missing))}")
 
 
-def project(args, request, content, draft):
+def project(args, request, content, draft, evidence=None):
     from storygen import validate_native
 
     script, beats = index(draft["script"]), index(draft["beats"])
@@ -266,7 +266,7 @@ def project(args, request, content, draft):
     min_ms, max_ms = 20000, 300000
     if delivery["duration_kind"] == "hard":
         min_ms, max_ms = delivery["min_seconds"]*1000, delivery["max_seconds"]*1000
-    return validate_native({
+    render_payload = {
         "title": draft["title"],
         "visual": {"story_context": request["objective"], "graphic_theme": "paper",
                    "visual_signature": "Original portrait educational diagram. Warm paper, dark plum ink, gold accents, sparse typography."},
@@ -275,7 +275,8 @@ def project(args, request, content, draft):
         "beats": timeline, "chapter_starts": [order[0], chapter_two],
         "min_ms": min_ms, "max_ms": max_ms, "voice_profile": args.voice, "lesson_contract": "research/1",
         "storyboard_sha256": "0" * 64,
-    })
+    }
+    return validate_native(render_payload, evidence) if evidence is not None else validate_native(render_payload)
 
 
 def evidence_packet(bundle):
@@ -380,15 +381,20 @@ def produce(args, call, packet, bundle, out, state):
             continue
         feedback = []
         structurally_valid = True
+        native_evidence = {}
         try:
-            story = project(args, request, content, draft)
+            story = project(args, request, content, draft, native_evidence)
         except ValueError as error:
             structurally_valid = False
             feedback.append({"kind": "editorial", "location": "storyboard",
                              "observation": str(error), "correction": "Repair the authored geometry or cue."})
-        critique_skill = SKILLS / "critique.md" if writer_version == "v1" else SKILLS.parent / "v2/critique.md"
+        else:
+            save(out / f"native-diagram-evidence-{revision:02d}.json", native_evidence)
+        editor_version = "v1" if writer_version == "v1" else "v3" if writer_version == "v11" else "v2"
+        critique_skill = SKILLS.parent / editor_version / "critique.md"
         critique = call(f"story-critique-{revision:02d}", critique_skill,
-                        {**author_packet, "draft": draft}, CRITIQUE, 1350)
+                        {**author_packet, "draft": draft, "actual_preflight_evidence": native_evidence},
+                        CRITIQUE, 1350)
         feedback.extend(critique["findings"])
         save(out / f"story-decision-{revision:02d}.json", {"status": "repair" if feedback else "accepted",
                                                            "findings": feedback, "draft_sha256": digest(draft)})
@@ -407,6 +413,7 @@ def produce(args, call, packet, bundle, out, state):
         state["findings"] = feedback
         raise Stop("withheld", "Storyboard exhausted two bounded revisions.")
     lock = {"schema_version": "Storyboard/1", "bundle_sha256": digest(bundle),
+            "native_diagram_evidence_sha256": digest(native_evidence),
             "intake_sha256": digest(read(out / "story-intake.json")),
             "reader_bridge_sha256": (digest(read(out / "reader-bridge.json")) if intake_version == "v4" else None),
             "author_sha256": digest(read(out / f"author-{revision:02d}.json")),

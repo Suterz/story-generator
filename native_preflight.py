@@ -1,4 +1,5 @@
 """Exercise validators not expressible in the frozen JSON Schema."""
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -49,12 +50,15 @@ def main():
         model = api.episode_model(raw) if "chapter_starts" in raw else api.Video
         video = model.model_validate(raw)
         session = Session.model_validate(video.visual)
+        evidence = {}
         with TemporaryDirectory(prefix="storygen-preflight-") as folder:
             for beat in video.beats:
                 panel = Panel.model_validate({**beat.panel, "key": beat.id,
                                               "parent_panel_id": "a" * 32 if beat.parent else None})
                 if raw.get("lesson_contract") == "research/1" and panel.daily:
-                    exact(panel.daily.data, session.canvas, Path(folder) / "diagram-check.png")
+                    image = Path(folder) / "diagram-check.png"
+                    evidence[beat.id] = exact(panel.daily.data, session.canvas, image)
+                    evidence[beat.id]["panel_png_sha256"] = hashlib.sha256(image.read_bytes()).hexdigest()
                 check_label_spacing(panel, session, Path(folder))
     except ValidationError as error:
         for entry in error.errors(include_url=False, include_input=False):
@@ -63,6 +67,8 @@ def main():
     except (ValueError, NeedsReview) as error:
         print(error)
         return 2
+    if "--evidence" in sys.argv[1:]:
+        print(json.dumps({"checked_exact_panels": evidence}))
     return 0
 
 

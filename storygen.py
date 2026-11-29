@@ -390,20 +390,25 @@ def validate(story, *, max_words=75):
     return story
 
 
-def validate_native(story):
+def validate_native(story, evidence=None):
     python = os.environ.get("STORYGEN_VALIDATOR_PYTHON")
     sources = os.environ.get("STORYGEN_RENDERER_SOURCES")
     if bool(python) != bool(sources):
         raise ValueError("native preflight requires both the validator Python and renderer source paths")
     if not python:
         return story
-    result = subprocess.run([python, "-B", str(ROOT / "native_preflight.py")],
+    command = [python, "-B", str(ROOT / "native_preflight.py")]
+    if evidence is not None:
+        command.append("--evidence")
+    result = subprocess.run(command,
                               input=json.dumps(story), text=True, capture_output=True,
                               env={**os.environ, "PYTHONPATH": sources}, timeout=30)
     if result.returncode == 2:
         raise ValueError("native renderer preflight: " + result.stdout.strip()[:900])
     if result.returncode:
         raise RuntimeError("native renderer validator failed: " + result.stderr[-800:])
+    if evidence is not None:
+        evidence.update(json.loads(result.stdout))
     return story
 
 
