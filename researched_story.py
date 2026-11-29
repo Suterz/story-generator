@@ -327,9 +327,18 @@ def produce(args, call, packet, bundle, out, state):
     writer_version = os.getenv("RESEARCHED_WRITER_SKILL", "v1")
     schemas = {"v1": CANDIDATE, "v2": COMPACT_CANDIDATE, "v3": MARK_CANDIDATE,
                "v4": PLAN_CANDIDATE, "v5": NUMBERED_PLAN, "v6": NUMBERED_PLAN, "v7": NUMBERED_PLAN,
-               "v8": INLINE_PLAN, "v9": INLINE_PLAN, "v10": INLINE_PLAN, "v11": INLINE_PLAN}
+               "v8": INLINE_PLAN, "v9": INLINE_PLAN, "v10": INLINE_PLAN, "v11": INLINE_PLAN, "v12": INLINE_PLAN}
     if writer_version not in schemas:
         raise ValueError("unknown storyteller skill version")
+    if writer_version == "v12":
+        sources = index(bundle["evidence"]["sources"])
+        passages = index(bundle["evidence"]["passages"])
+        example_origins = set(content["example"]["origin"])
+        author_packet["example_origins"] = [
+            {"id": key, "publisher": sources[passages[key]["source_id"]]["publisher"]}
+            for key in content["example"]["origin"] if key in passages
+        ] + [{"id": item["id"], "status": item["status"]}
+             for item in bundle["evidence"]["material"] if item["id"] in example_origins]
     feedback = []
     previous = None
     for revision in (1, 2, 3):
@@ -342,8 +351,8 @@ def produce(args, call, packet, bundle, out, state):
             narrative_version = {"v6": "v5", "v7": "v5", "v9": "v8", "v10": "v8", "v11": "v8"}.get(writer_version, writer_version)
             draft = author(f"author-{revision:02d}", SKILLS.parent / narrative_version / "SKILL.md",
                            prompt, bound_story_schema(schemas[writer_version], content), 3400)
-            if writer_version in {"v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11"}:
-                if writer_version in {"v8", "v9", "v10", "v11"}:
+            if writer_version not in {"v1", "v2", "v3"}:
+                if schemas[writer_version] is INLINE_PLAN:
                     draft = inline_to_numbered(draft)
                 if writer_version != "v4":
                     draft = number_plan(draft)
@@ -354,9 +363,10 @@ def produce(args, call, packet, bundle, out, state):
                 missing = index(content["visible_relationships"]).keys() - declared
                 if missing:
                     raise ValueError("presentation has no beat for approved relationships: " + ", ".join(sorted(missing)))
-                layout_version = {"v8": "v7", "v10": "v9", "v11": "v9"}.get(writer_version, writer_version)
+                layout_version = {"v8": "v7", "v10": "v9", "v11": "v9", "v12": "v9"}.get(writer_version, writer_version)
                 panel_schema = {"v5": PANEL_LAYOUT, "v6": EXACT_LAYOUT, "v7": RESOLVED_LAYOUT, "v8": RESOLVED_LAYOUT,
-                                "v9": BAND_LAYOUT, "v10": TYPED_BAND_LAYOUT, "v11": FITTED_BAND_LAYOUT}
+                                "v9": BAND_LAYOUT, "v10": TYPED_BAND_LAYOUT, "v11": FITTED_BAND_LAYOUT,
+                                "v12": FITTED_BAND_LAYOUT}
                 layout_schema = LAYOUT if writer_version == "v4" else obj(**dict.fromkeys(plans, panel_schema[writer_version]))
                 layout = author(f"author-layout-{revision:02d}", SKILLS.parent / layout_version / "layout.md",
                                 {"presentation": draft, "approved_relationships": content["visible_relationships"],
@@ -366,7 +376,7 @@ def produce(args, call, packet, bundle, out, state):
                           if writer_version == "v4" else layout)
                 if panels.keys() != plans.keys():
                     raise ValueError("authored visual layouts do not match the model's beat IDs")
-                if writer_version in {"v6", "v7", "v8", "v9", "v10", "v11"}:
+                if writer_version not in {"v4", "v5"}:
                     draft = {**draft, "beats": [{**beat, **compile_layout(panels[beat["id"]])}
                                                for beat in draft["beats"]]}
                 else:
@@ -390,7 +400,7 @@ def produce(args, call, packet, bundle, out, state):
                              "observation": str(error), "correction": "Repair the authored geometry or cue."})
         else:
             save(out / f"native-diagram-evidence-{revision:02d}.json", native_evidence)
-        editor_version = "v1" if writer_version == "v1" else "v3" if writer_version == "v11" else "v2"
+        editor_version = "v1" if writer_version == "v1" else "v3" if writer_version in {"v11", "v12"} else "v2"
         critique_skill = SKILLS.parent / editor_version / "critique.md"
         critique = call(f"story-critique-{revision:02d}", critique_skill,
                         {**author_packet, "draft": draft, "actual_preflight_evidence": native_evidence},
@@ -418,7 +428,7 @@ def produce(args, call, packet, bundle, out, state):
             "reader_bridge_sha256": (digest(read(out / "reader-bridge.json")) if intake_version == "v4" else None),
             "author_sha256": digest(read(out / f"author-{revision:02d}.json")),
             "layout_author_sha256": (digest(read(out / f"author-layout-{revision:02d}.json"))
-                                     if writer_version in {"v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11"} else None),
+                                     if writer_version not in {"v1", "v2", "v3"} else None),
             "critique_sha256": digest(critique), "draft": draft,
             "render_payload_sha256": digest({k: v for k, v in story.items() if k != "storyboard_sha256"})}
     story["storyboard_sha256"] = digest(lock)
