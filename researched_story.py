@@ -390,6 +390,7 @@ def run(args):
                      "intake_skill": os.getenv("RESEARCHED_INTAKE_SKILL", "v1"),
                      "writer_skill": os.getenv("RESEARCHED_WRITER_SKILL", "v1"),
                      "synthesis_skill": os.getenv("BRIEFGEN_SYNTHESIS_SKILL", "v1"),
+                     "brief_review_skill": os.getenv("BRIEFGEN_REVIEW_SKILL"),
                      "passage_skill": os.getenv("BRIEFGEN_PASSAGE_SKILL", "v1"),
                      "broker_mode": "socket" if os.getenv("BRIEFGEN_BROKER_SOCKET") else "local",
                      "publishers_sha256": digest(os.getenv("DAILY_PUBLISHERS", "")),
