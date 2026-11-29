@@ -277,8 +277,11 @@ def run(args):
                         feedback = stage / "upstream-finding.json"
                         save(feedback, previous)
                         command.extend(["--feedback", str(feedback)])
-                    done = subprocess.run(command, env=environment, check=True, timeout=5400,
+                    done = subprocess.run(command, env=environment, check=False, timeout=5400,
                                           capture_output=True, text=True)
+                    if done.returncode:
+                        (stage / "briefgen-error.log").write_text(done.stderr)
+                        raise ValueError("Brief generator stopped unexpectedly; inspect briefgen-error.log.")
                     research = json.loads(done.stdout)
                     if research["status"] != "accepted":
                         raise Stop(research["status"], research["reason"])
