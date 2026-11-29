@@ -384,6 +384,7 @@ def produce(args, call, packet, bundle, out, state):
     presentation = None
     presentation_revision = None
     layout_only = False
+    previous_layout = None
     for revision in (1, 2, 3):
         try:
             prompt = {**author_packet, "required_repairs": feedback}
@@ -425,7 +426,9 @@ def produce(args, call, packet, bundle, out, state):
                 layout = author(f"author-layout-{revision:02d}", SKILLS.parent / layout_version / "layout.md",
                                 {"presentation": draft, "approved_relationships": content["visible_relationships"],
                                  "approved_facts": content["facts"],
-                                 "findings_to_resolve": feedback}, layout_schema, 3000)
+                                 "findings_to_resolve": feedback,
+                                 **({"previous_layout": previous_layout} if layout_only else {})}, layout_schema, 3000)
+                previous_layout = layout
                 panels = ({row["id"]: {"shapes": row["shapes"], "rays": None} for row in layout["panels"]}
                           if writer_version == "v4" else layout)
                 if panels.keys() != plans.keys():

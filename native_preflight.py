@@ -51,7 +51,10 @@ def check_covered_shapes(panel):
         for later in shapes[index+1:]:
             if (shape.shape == later.shape and shape.at == later.at
                     and all(a <= b for a, b in zip(shape.extent, later.extent, strict=True))):
-                raise ValueError(f"{panel.key}: a later {later.shape} completely covers an earlier one")
+                raise ValueError(f"{panel.key}: a later {later.shape} at {later.at} completely covers an earlier "
+                                 f"one at the same center (extents {later.extent} over {shape.extent}). "
+                                 "If both are intended to remain visible, draw the larger background first "
+                                 "or place the shapes apart.")
 
 
 def main():
