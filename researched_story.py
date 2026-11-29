@@ -36,6 +36,13 @@ MARK_BEAT = obj(id=ID, utterance_id=ID, phrase=TEXT, description=TEXT,
                 relationship_ids=seq(ID), marks=seq(TEXT, 1, 10))
 MARK_CANDIDATE = obj(title=TEXT, voice_direction=TEXT, script=seq(UTTERANCE, 3, 8),
                      beats=seq(MARK_BEAT, 3, 5))
+PLAN_BEAT = obj(id=ID, utterance_id=ID, phrase=TEXT, description=TEXT, relationship_ids=seq(ID))
+PLAN_CANDIDATE = obj(title=TEXT, voice_direction=TEXT, script=seq(UTTERANCE, 3, 8),
+                     beats=seq(PLAN_BEAT, 3, 5))
+SIMPLE_MARK = obj(form=choices("text", "line", "disc", "rect"),
+                  points=seq({"type": "number"}, 2, 4), label={"type": "string"},
+                  ink=choices("ink", "accent", "pale"))
+LAYOUT = obj(panels=seq(obj(id=ID, shapes=seq(SIMPLE_MARK, 1, 9)), 3, 5))
 CHECKS = obj(requirements=seq(obj(id=ID, question=TEXT, fact_ids=IDS), 1, 12))
 MEDIA_REVIEW = obj(status=choices("draft_ready", "withheld"),
                    findings=seq(obj(requirement_id=ID, beat_id=ID,
@@ -78,6 +85,18 @@ def mark_overlay(mark):
         if kind in {"disc", "rect"}:
             return {"type": "shape", "shape": kind, "at": first, "extent": second, "ink": ink}
     raise ValueError(f"unrecognized authored diagram command: {mark[:80]}")
+
+
+def layout_overlay(mark):
+    points, form, ink = mark["points"], mark["form"], mark["ink"]
+    if form == "text" and len(points) == 2 and mark["label"].strip():
+        return {"type": "text", "at": points, "text": mark["label"]}
+    if len(points) == 4:
+        if form == "line":
+            return {"type": "segment", "from": points[:2], "to": points[2:], "ink": ink}
+        if form in {"disc", "rect"}:
+            return {"type": "shape", "shape": form, "at": points[:2], "extent": points[2:], "ink": ink}
+    raise ValueError("authored diagram mark has the wrong number of coordinates or an empty label")
 
 
 def project(args, request, content, draft):
@@ -178,7 +197,7 @@ def produce(args, call, packet, bundle, out, state):
         if not author.runtime.is_file():
             raise Stop("withheld", "The required local storyteller runtime is unavailable.")
     writer_version = os.getenv("RESEARCHED_WRITER_SKILL", "v1")
-    schemas = {"v1": CANDIDATE, "v2": COMPACT_CANDIDATE, "v3": MARK_CANDIDATE}
+    schemas = {"v1": CANDIDATE, "v2": COMPACT_CANDIDATE, "v3": MARK_CANDIDATE, "v4": PLAN_CANDIDATE}
     if writer_version not in schemas:
         raise ValueError("unknown storyteller skill version")
     feedback = []
@@ -187,6 +206,16 @@ def produce(args, call, packet, bundle, out, state):
             draft = author(f"author-{revision:02d}", SKILLS.parent / writer_version / "SKILL.md",
                            {**author_packet, "required_repairs": feedback},
                            schemas[writer_version], 3400)
+            if writer_version == "v4":
+                plans = index(draft["beats"])
+                layout = author(f"author-layout-{revision:02d}", SKILLS.parent / "v4/layout.md",
+                                {"presentation": draft, "approved_relationships": content["visible_relationships"],
+                                 "findings_to_resolve": feedback}, LAYOUT, 3000)
+                panels = index(layout["panels"])
+                if panels.keys() != plans.keys():
+                    raise ValueError("authored visual layouts do not match the model's beat IDs")
+                draft = {**draft, "beats": [{**beat, "overlays": [layout_overlay(shape)
+                     for shape in panels[beat["id"]]["shapes"]]} for beat in draft["beats"]]}
         except ValueError as error:
             feedback = [{"kind": "editorial", "location": "writer output",
                          "observation": str(error), "correction": "Return a complete compact storyboard."}]
@@ -215,6 +244,8 @@ def produce(args, call, packet, bundle, out, state):
     lock = {"schema_version": "Storyboard/1", "bundle_sha256": digest(bundle),
             "intake_sha256": digest(read(out / "story-intake.json")),
             "author_sha256": digest(read(out / f"author-{revision:02d}.json")),
+            "layout_author_sha256": (digest(read(out / f"author-layout-{revision:02d}.json"))
+                                     if writer_version == "v4" else None),
             "critique_sha256": digest(critique), "draft": draft,
             "render_payload_sha256": digest({k: v for k, v in story.items() if k != "storyboard_sha256"})}
     story["storyboard_sha256"] = digest(lock)
