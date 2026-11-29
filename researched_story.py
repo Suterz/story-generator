@@ -235,11 +235,16 @@ def produce(args, call, packet, bundle, out, state):
     if writer_version not in schemas:
         raise ValueError("unknown storyteller skill version")
     feedback = []
+    previous = None
     for revision in (1, 2, 3):
         try:
+            prompt = {**author_packet, "required_repairs": feedback}
+            if previous is not None:
+                prompt["previous_presentation"] = {"script": previous["script"],
+                         "visual_sequence": [{k: v for k, v in beat.items() if k not in {"marks", "overlays", "rays"}}
+                                             for beat in previous["beats"]]}
             draft = author(f"author-{revision:02d}", SKILLS.parent / writer_version / "SKILL.md",
-                           {**author_packet, "required_repairs": feedback},
-                           schemas[writer_version], 3400)
+                           prompt, schemas[writer_version], 3400)
             if writer_version in {"v4", "v5"}:
                 if writer_version == "v5":
                     draft = number_plan(draft)
@@ -256,6 +261,7 @@ def produce(args, call, packet, bundle, out, state):
                 draft = {**draft, "beats": [{**beat, "rays": panels[beat["id"]]["rays"],
                          "overlays": [layout_overlay(shape) for shape in panels[beat["id"]]["shapes"]]}
                          for beat in draft["beats"]]}
+            previous = draft
         except ValueError as error:
             feedback = [{"kind": "editorial", "location": "writer output",
                          "observation": str(error), "correction": "Return a complete compact storyboard."}]
