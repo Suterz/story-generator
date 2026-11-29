@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 try:
-    from researched_story import mark_overlay, observed_arithmetic, project
+    from researched_story import NUMBERED_PLAN, bound_story_schema, mark_overlay, observed_arithmetic, project
 except ModuleNotFoundError as error:
     if error.name != "briefgen":
         raise
@@ -12,6 +12,11 @@ except ModuleNotFoundError as error:
 
 @unittest.skipIf(project is None, "requires the companion brief-generator checkout")
 class StoryboardLock(unittest.TestCase):
+    def test_writer_binds_claim_and_relationship_ids_to_approved_content(self):
+        content = {"facts": [{"id": "literal"}], "visible_relationships": [{"id": "show-it"}]}
+        bound = bound_story_schema(NUMBERED_PLAN, content)["properties"]
+        self.assertEqual(bound["script"]["items"]["properties"]["fact_ids"]["items"], {"enum": ("literal",)})
+        self.assertEqual(bound["beats"]["items"]["properties"]["relationship_ids"]["items"], {"enum": ("show-it",)})
     def test_compact_mark_compiles_without_changing_its_endpoints(self):
         self.assertEqual(mark_overlay("line|.2|.3|.7|.5|accent"),
                          {"type": "segment", "from": [.2, .3], "to": [.7, .5], "ink": "accent"})

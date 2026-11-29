@@ -122,6 +122,17 @@ def number_plan(draft):
     return {**draft, "script": script, "beats": beats}
 
 
+def bound_story_schema(schema, content):
+    from copy import deepcopy
+
+    bound = deepcopy(schema)
+    fields = bound["properties"]
+    fields["script"]["items"]["properties"]["fact_ids"] = seq(choices(*index(content["facts"])))
+    fields["beats"]["items"]["properties"]["relationship_ids"] = seq(
+        choices(*index(content["visible_relationships"])))
+    return bound
+
+
 def project(args, request, content, draft):
     from storygen import validate_native
 
@@ -257,7 +268,7 @@ def produce(args, call, packet, bundle, out, state):
                          "visual_sequence": [{k: v for k, v in beat.items() if k not in {"marks", "overlays", "rays"}}
                                              for beat in previous["beats"]]}
             draft = author(f"author-{revision:02d}", SKILLS.parent / writer_version / "SKILL.md",
-                           prompt, schemas[writer_version], 3400)
+                           prompt, bound_story_schema(schemas[writer_version], content), 3400)
             if writer_version in {"v4", "v5"}:
                 if writer_version == "v5":
                     draft = number_plan(draft)
