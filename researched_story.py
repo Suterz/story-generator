@@ -52,6 +52,9 @@ METER = obj(object=TEXT, readings=seq(obj(label=TEXT, display=TEXT, focus={"type
 EXACT_LAYOUT = {"anyOf": [obj(kind=choices("shapes"), shapes=seq(SIMPLE_MARK, 1, 9)),
                           obj(kind=choices("ray-paths"), **RAY_GEOMETRY["properties"]),
                           obj(kind=choices("meters"), meters=seq(METER, 2, 2))]}
+RESOLVED_LAYOUT = {"anyOf": [EXACT_LAYOUT["anyOf"][0], EXACT_LAYOUT["anyOf"][2],
+                             obj(kind=choices("ray-paths"), **RAY_GEOMETRY["properties"],
+                                 target_mode=choices("fixed", "nearest-partial"))]}
 NUMBERED_PLAN = obj(title=TEXT, voice_direction=TEXT,
                     script=seq(obj(text=TEXT, fact_ids=seq(ID),
                                    pause_after_ms=UTTERANCE["properties"]["pause_after_ms"]), 3, 8),
@@ -270,7 +273,7 @@ def produce(args, call, packet, bundle, out, state):
             raise Stop("withheld", "The required local storyteller runtime is unavailable.")
     writer_version = os.getenv("RESEARCHED_WRITER_SKILL", "v1")
     schemas = {"v1": CANDIDATE, "v2": COMPACT_CANDIDATE, "v3": MARK_CANDIDATE,
-               "v4": PLAN_CANDIDATE, "v5": NUMBERED_PLAN, "v6": NUMBERED_PLAN}
+               "v4": PLAN_CANDIDATE, "v5": NUMBERED_PLAN, "v6": NUMBERED_PLAN, "v7": NUMBERED_PLAN}
     if writer_version not in schemas:
         raise ValueError("unknown storyteller skill version")
     feedback = []
@@ -282,19 +285,19 @@ def produce(args, call, packet, bundle, out, state):
                 prompt["previous_presentation"] = {"script": previous["script"],
                          "visual_sequence": [{k: v for k, v in beat.items() if k not in {"marks", "overlays", "rays"}}
                                              for beat in previous["beats"]]}
-            narrative_version = "v5" if writer_version == "v6" else writer_version
+            narrative_version = "v5" if writer_version in {"v6", "v7"} else writer_version
             draft = author(f"author-{revision:02d}", SKILLS.parent / narrative_version / "SKILL.md",
                            prompt, bound_story_schema(schemas[writer_version], content), 3400)
-            if writer_version in {"v4", "v5", "v6"}:
-                if writer_version in {"v5", "v6"}:
+            if writer_version in {"v4", "v5", "v6", "v7"}:
+                if writer_version != "v4":
                     draft = number_plan(draft)
                 plans = index(draft["beats"])
                 declared = {key for beat in plans.values() for key in beat["relationship_ids"]}
                 missing = index(content["visible_relationships"]).keys() - declared
                 if missing:
                     raise ValueError("presentation has no beat for approved relationships: " + ", ".join(sorted(missing)))
-                layout_schema = (LAYOUT if writer_version == "v4"
-                                 else obj(**dict.fromkeys(plans, EXACT_LAYOUT if writer_version == "v6" else PANEL_LAYOUT)))
+                panel_schema = {"v5": PANEL_LAYOUT, "v6": EXACT_LAYOUT, "v7": RESOLVED_LAYOUT}
+                layout_schema = LAYOUT if writer_version == "v4" else obj(**dict.fromkeys(plans, panel_schema[writer_version]))
                 layout = author(f"author-layout-{revision:02d}", SKILLS.parent / writer_version / "layout.md",
                                 {"presentation": draft, "approved_relationships": content["visible_relationships"],
                                  "findings_to_resolve": feedback}, layout_schema, 3000)
@@ -302,7 +305,7 @@ def produce(args, call, packet, bundle, out, state):
                           if writer_version == "v4" else layout)
                 if panels.keys() != plans.keys():
                     raise ValueError("authored visual layouts do not match the model's beat IDs")
-                if writer_version == "v6":
+                if writer_version in {"v6", "v7"}:
                     draft = {**draft, "beats": [{**beat, **compile_layout(panels[beat["id"]])}
                                                for beat in draft["beats"]]}
                 else:
@@ -348,7 +351,7 @@ def produce(args, call, packet, bundle, out, state):
             "reader_bridge_sha256": (digest(read(out / "reader-bridge.json")) if intake_version == "v4" else None),
             "author_sha256": digest(read(out / f"author-{revision:02d}.json")),
             "layout_author_sha256": (digest(read(out / f"author-layout-{revision:02d}.json"))
-                                     if writer_version in {"v4", "v5", "v6"} else None),
+                                     if writer_version in {"v4", "v5", "v6", "v7"} else None),
             "critique_sha256": digest(critique), "draft": draft,
             "render_payload_sha256": digest({k: v for k, v in story.items() if k != "storyboard_sha256"})}
     story["storyboard_sha256"] = digest(lock)
