@@ -76,6 +76,9 @@ NUMBERED_PLAN = obj(title=TEXT, voice_direction=TEXT,
 INLINE_PLAN = obj(title=TEXT, voice_direction=TEXT, script=seq(
     obj(**NUMBERED_PLAN["properties"]["script"]["items"]["properties"],
         visual_beats=seq(obj(phrase=TEXT, description=TEXT, relationship_ids=seq(ID)), 0, 2)), 3, 8))
+VISUAL_SECTIONS = obj(title=TEXT, voice_direction=TEXT, sections=seq(
+    obj(**NUMBERED_PLAN["properties"]["script"]["items"]["properties"],
+        description=TEXT, relationship_ids=seq(ID)), 3, 5))
 CHECKS = obj(requirements=seq(obj(id=ID, question=TEXT, fact_ids=IDS), 1, 12))
 MEDIA_REVIEW = obj(status=choices("draft_ready", "withheld"),
                    findings=seq(obj(requirement_id=ID, beat_id=ID,
@@ -163,12 +166,28 @@ def inline_to_numbered(draft):
     return {**draft, "script": script, "beats": beats}
 
 
+def sections_to_numbered(draft):
+    script, beats = [], []
+    for number, section in enumerate(draft["sections"], 1):
+        script.append({key: section[key] for key in ("text", "fact_ids", "pause_after_ms")})
+        words = re.findall(r"\b[\w'-]+\b", section["text"])
+        if not words:
+            raise ValueError(f"section {number}: no measurable spoken words")
+        beats.append({"line_number": number, "phrase": " ".join(words[:3]),
+                      "description": section["description"], "relationship_ids": section["relationship_ids"]})
+    return {**draft, "script": script, "beats": beats}
+
+
 def bound_story_schema(schema, content):
     from copy import deepcopy
 
     bound = deepcopy(schema)
     fields = bound["properties"]
-    fields["script"]["items"]["properties"]["fact_ids"] = seq(choices(*index(content["facts"])))
+    spoken = fields.get("script", fields.get("sections"))["items"]["properties"]
+    spoken["fact_ids"] = seq(choices(*index(content["facts"])))
+    if "sections" in fields:
+        spoken["relationship_ids"] = seq(choices(*index(content["visible_relationships"])))
+        return bound
     visual_beats = (fields["beats"] if "beats" in fields else
                     fields["script"]["items"]["properties"]["visual_beats"])
     visual_beats["items"]["properties"]["relationship_ids"] = seq(choices(*index(content["visible_relationships"])))
@@ -347,10 +366,11 @@ def produce(args, call, packet, bundle, out, state):
     writer_version = os.getenv("RESEARCHED_WRITER_SKILL", "v1")
     schemas = {"v1": CANDIDATE, "v2": COMPACT_CANDIDATE, "v3": MARK_CANDIDATE,
                "v4": PLAN_CANDIDATE, "v5": NUMBERED_PLAN, "v6": NUMBERED_PLAN, "v7": NUMBERED_PLAN,
-               "v8": INLINE_PLAN, "v9": INLINE_PLAN, "v10": INLINE_PLAN, "v11": INLINE_PLAN, "v12": INLINE_PLAN}
+               "v8": INLINE_PLAN, "v9": INLINE_PLAN, "v10": INLINE_PLAN, "v11": INLINE_PLAN, "v12": INLINE_PLAN,
+               "v13": VISUAL_SECTIONS}
     if writer_version not in schemas:
         raise ValueError("unknown storyteller skill version")
-    if writer_version == "v12":
+    if writer_version in {"v12", "v13"}:
         sources = index(bundle["evidence"]["sources"])
         passages = index(bundle["evidence"]["passages"])
         example_origins = set(content["example"]["origin"])
@@ -374,6 +394,8 @@ def produce(args, call, packet, bundle, out, state):
             if writer_version not in {"v1", "v2", "v3"}:
                 if schemas[writer_version] is INLINE_PLAN:
                     draft = inline_to_numbered(draft)
+                if writer_version == "v13":
+                    draft = sections_to_numbered(draft)
                 if writer_version != "v4":
                     draft = number_plan(draft)
                 previous = draft
@@ -383,10 +405,10 @@ def produce(args, call, packet, bundle, out, state):
                 missing = index(content["visible_relationships"]).keys() - declared
                 if missing:
                     raise ValueError("presentation has no beat for approved relationships: " + ", ".join(sorted(missing)))
-                layout_version = {"v8": "v7", "v10": "v9", "v11": "v9", "v12": "v9"}.get(writer_version, writer_version)
+                layout_version = {"v8": "v7", "v10": "v9", "v11": "v9", "v12": "v9", "v13": "v9"}.get(writer_version, writer_version)
                 panel_schema = {"v5": PANEL_LAYOUT, "v6": EXACT_LAYOUT, "v7": RESOLVED_LAYOUT, "v8": RESOLVED_LAYOUT,
                                 "v9": BAND_LAYOUT, "v10": TYPED_BAND_LAYOUT, "v11": FITTED_BAND_LAYOUT,
-                                "v12": FITTED_BAND_LAYOUT}
+                                "v12": FITTED_BAND_LAYOUT, "v13": FITTED_BAND_LAYOUT}
                 layout_schema = LAYOUT if writer_version == "v4" else obj(**dict.fromkeys(plans, panel_schema[writer_version]))
                 layout = author(f"author-layout-{revision:02d}", SKILLS.parent / layout_version / "layout.md",
                                 {"presentation": draft, "approved_relationships": content["visible_relationships"],
@@ -420,7 +442,7 @@ def produce(args, call, packet, bundle, out, state):
                              "observation": str(error), "correction": "Repair the authored geometry or cue."})
         else:
             save(out / f"native-diagram-evidence-{revision:02d}.json", native_evidence)
-        editor_version = "v1" if writer_version == "v1" else "v3" if writer_version in {"v11", "v12"} else "v2"
+        editor_version = "v1" if writer_version == "v1" else "v3" if writer_version in {"v11", "v12", "v13"} else "v2"
         critique_skill = SKILLS.parent / editor_version / "critique.md"
         critique = call(f"story-critique-{revision:02d}", critique_skill,
                         {**author_packet, "draft": draft, "actual_preflight_evidence": native_evidence},
@@ -456,7 +478,7 @@ def produce(args, call, packet, bundle, out, state):
     save(out / "story.json", story)
     state["storyboard_revisions"] = revision - 1
     required_relationships = index(content["visible_relationships"])
-    if writer_version == "v12":
+    if writer_version in {"v12", "v13"}:
         check_schema = obj(requirements=seq(obj(id=ID, question=TEXT, fact_ids=IDS,
                    visual_relationship_ids=seq(choices(*required_relationships))), 1, 12))
         checks = call("derive-review", SKILLS.parent / "v12/derive.md", packet, check_schema, 1400)
