@@ -162,6 +162,28 @@ def bound_story_schema(schema, content):
     return bound
 
 
+def validate_cue_sequence(script, beats):
+    order = list(script)
+    positions = []
+    for i, beat in enumerate(beats.values()):
+        uid = beat["utterance_id"]
+        if uid not in script:
+            raise ValueError(f"{beat['id']}: unknown cue utterance")
+        phrase = beat["phrase"].strip()
+        cue_words = re.findall(r"\b[\w'-]+\b", phrase.casefold())
+        line = script[uid]["text"]
+        words = re.findall(r"\b[\w'-]+\b", line.casefold())
+        occurrences = [offset for offset in range(len(words)) if words[offset:offset+len(cue_words)] == cue_words]
+        if not i:
+            positions.append((order.index(uid), -1))
+        elif len(occurrences) != 1 or not cue_words:
+            raise ValueError(f"{beat['id']}: cue {phrase!r} must occur verbatim exactly once in its utterance: {line}")
+        else:
+            positions.append((order.index(uid), occurrences[0]))
+    if not positions or positions[0] != (0, -1) or positions != sorted(set(positions)):
+        raise ValueError("visual beats must advance through distinct spoken cues from the opening")
+
+
 def project(args, request, content, draft):
     from storygen import validate_native
 
@@ -179,7 +201,7 @@ def project(args, request, content, draft):
     if relationships.keys() - shown:
         raise ValueError("one or more essential visual relationships have no authored beat")
     order = list(script)
-    positions = []
+    validate_cue_sequence(script, beats)
     timeline = []
     paper_id = "paper"
     for i, beat in enumerate(beats.values()):
@@ -187,18 +209,7 @@ def project(args, request, content, draft):
         if len({digest(item) for item in overlays}) != len(overlays):
             raise ValueError(f"{beat['id']}: repeated identical marks obscure the evidence")
         uid = beat["utterance_id"]
-        if uid not in script:
-            raise ValueError(f"{beat['id']}: unknown cue utterance")
         phrase = beat["phrase"].strip()
-        cue_words = re.findall(r"\b[\w'-]+\b", phrase.casefold())
-        words = re.findall(r"\b[\w'-]+\b", script[uid]["text"].casefold())
-        occurrences = [offset for offset in range(len(words)) if words[offset:offset+len(cue_words)] == cue_words]
-        if not i:
-            positions.append((order.index(uid), -1))
-        elif len(occurrences) != 1 or not cue_words:
-            raise ValueError(f"{beat['id']}: cue must occur verbatim exactly once in its utterance")
-        else:
-            positions.append((order.index(uid), occurrences[0]))
         panel = {"op": "new_scene" if i == 0 else "overlay_only", "scene_id": paper_id,
                  "objective": beat["description"], "instruction": beat["description"],
                  "overlays": overlays, "retry_budget": 0}
@@ -222,8 +233,6 @@ def project(args, request, content, draft):
         timeline.append({"id": beat["id"],
                          "cue": {"ms": 0} if not i else {"utterance_id": uid, "phrase": phrase, "occurrence": 1},
                          "panel": panel, **({"parent": list(beats)[i-1]} if panel["op"] == "overlay_only" else {})})
-    if positions[0] != (0, -1) or positions != sorted(set(positions)):
-        raise ValueError("visual beats must advance through distinct spoken cues from the opening")
     delivery = request["delivery"]
     min_ms, max_ms = 20000, 300000
     if delivery["duration_kind"] == "hard":
@@ -308,7 +317,9 @@ def produce(args, call, packet, bundle, out, state):
                     draft = inline_to_numbered(draft)
                 if writer_version != "v4":
                     draft = number_plan(draft)
+                previous = draft
                 plans = index(draft["beats"])
+                validate_cue_sequence(index(draft["script"]), plans)
                 declared = {key for beat in plans.values() for key in beat["relationship_ids"]}
                 missing = index(content["visible_relationships"]).keys() - declared
                 if missing:
