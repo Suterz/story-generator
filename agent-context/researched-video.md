@@ -1,5 +1,9 @@
 # Researched video staging
 
+## 2026-11-30 — Keep complete opening and payoff thoughts on rule cards
+
+The timed-equation video corrected the early numerical reveal, with bit-identical decoded audio and identical opening and payoff frames. Those unchanged frames still used fragmented prose and exposed the rule in the opening. The optional card compiler now takes the actual request question for the opening and complete sentences of the authored answer for the payoff; the measured middle sequence remains unchanged.
+
 ## 2026-11-30 — Reveal the worked result at the matching spoken cue
 
 The ordinary calendar export passed machine review but displayed 5.25 at 13.27 seconds, before the audible result at 26.34 seconds. The optional worked-division card now starts with only the operands and adds its complete result at the unique spoken equals phrase. The underlying narration does not change. Exact delivery still needs editorial review; the old machine verdict remains preserved.

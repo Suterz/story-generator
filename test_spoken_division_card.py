@@ -26,3 +26,19 @@ class SpokenDivisionCardTests(unittest.TestCase):
         self.assertEqual(answer["phrase"], "equals 5.25")
         self.assertEqual(result["script"], [line])
         validate_cue_sequence({"line-1": line}, {row["id"]: row for row in result["beats"]})
+
+    def test_complete_headlines_replace_only_opening_and_payoff(self):
+        draft = {
+            "script": [{"id": "line-1", "text": "Which century years have a leap day?"},
+                       {"id": "line-2", "text": "Consider the century test."},
+                       {"id": "line-3", "text": "2100 is not a leap year. Only certain century years qualify."}],
+            "beats": [{"id": f"beat-{i}", "utterance_id": f"line-{i}"} for i in range(1, 4)],
+        }
+        layouts = {row["id"]: {"kind": "rule-card", "rows": ["Partial label", "Another label"]}
+                   for row in draft["beats"]}
+        baseline = compile_visual_sequence(draft, layouts)
+        fixed = compile_visual_sequence(draft, layouts, framing_question=draft["script"][0]["text"])
+        self.assertEqual(fixed["beats"][1], baseline["beats"][1])
+        self.assertEqual(fixed["beats"][0]["overlays"][0]["text"], draft["script"][0]["text"])
+        self.assertEqual(fixed["beats"][2]["overlays"][0]["text"], "2100 is not a leap year.")
+        self.assertEqual(fixed["script"], draft["script"])

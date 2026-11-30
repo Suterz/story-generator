@@ -209,12 +209,20 @@ def compile_layout(layout, spoken=""):
             "overlays": []}
 
 
-def compile_visual_sequence(draft, layouts, *, timed_arithmetic=False):
+def compile_visual_sequence(draft, layouts, *, timed_arithmetic=False, framing_question=None):
     script = index(draft["script"])
     compiled = []
-    for beat in draft["beats"]:
+    for i, beat in enumerate(draft["beats"]):
         layout = layouts[beat["id"]]
         spoken = script[beat["utterance_id"]]["text"]
+        if framing_question and layout["kind"] == "rule-card":
+            if i == 0 and len(framing_question) <= 72:
+                layout = {"kind": "rule-card", "rows": [framing_question]}
+            elif i == len(draft["beats"]) - 1:
+                complete = [sentence for sentence in re.split(r"(?<=[.!?])\s+", spoken.strip())
+                            if sentence.endswith(".") and len(sentence) <= 72]
+                if complete:
+                    layout = {"kind": "rule-card", "rows": complete[:2]}
         panel = compile_layout(layout, spoken)
         match = SPOKEN_DIVISION.search(spoken) if timed_arithmetic and layout["kind"] == "rule-card" else None
         if not match:
@@ -658,7 +666,8 @@ def produce(args, call, packet, bundle, out, state, ledger=None):
                     raise ValueError("authored visual layouts do not match the model's beat IDs")
                 if writer_version not in {"v4", "v5"}:
                     draft = compile_visual_sequence(
-                        draft, panels, timed_arithmetic=os.getenv("RESEARCHED_TIME_ARITHMETIC_REVEAL") == "1")
+                        draft, panels, timed_arithmetic=os.getenv("RESEARCHED_TIME_ARITHMETIC_REVEAL") == "1",
+                        framing_question=request["question"] if os.getenv("RESEARCHED_ANCHOR_RULE_CARDS") == "1" else None)
                 else:
                     draft = {**draft, "beats": [{**beat, "rays": panels[beat["id"]]["rays"],
                              "overlays": [layout_overlay(shape) for shape in panels[beat["id"]]["shapes"]]}
@@ -814,6 +823,7 @@ def run(args):
         "BRIEFGEN_PROTECT_ASSIGNMENT_SCOPE", "BRIEFGEN_PRESERVE_PASSAGE_CONDITIONS",
         "BRIEFGEN_VERIFY_LITERAL_TRANSFER", "RESEARCHED_BIND_NUMERIC_EXAMPLE",
         "RESEARCHED_TIME_ARITHMETIC_REVEAL",
+        "RESEARCHED_ANCHOR_RULE_CARDS",
     ) if name in os.environ}
     if trial_flags:
         configuration["trial_flags"] = trial_flags
