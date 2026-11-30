@@ -96,6 +96,13 @@ DIRECTED_LAYOUTS["ray-paths"] = obj(**{
     **DIRECTED_LAYOUTS["ray-paths"]["properties"],
     "require_partial": {"const": True}, "target_mode": choices("nearest-partial"),
 })
+BOX_MARK = obj(form=choices("disc", "rect"), ink=choices("ink", "accent", "pale"),
+               left=NORM, top=NORM, right=NORM, bottom=NORM)
+BOX_LAYOUT = obj(kind=choices("shapes"), shapes=seq({"anyOf": [
+    TYPED_MARK["anyOf"][0],
+    obj(form=choices("line"), points=seq(NORM, 4, 4), label=choices(""), ink=choices("ink", "accent", "pale")),
+    BOX_MARK,
+]}, 1, 9))
 CHECKS = obj(requirements=seq(obj(id=ID, question=TEXT, fact_ids=IDS), 1, 12))
 MEDIA_REVIEW = obj(status=choices("draft_ready", "withheld"),
                    findings=seq(obj(requirement_id=ID, beat_id=ID,
@@ -143,7 +150,14 @@ def mark_overlay(mark):
 
 
 def layout_overlay(mark):
-    points, form, ink = mark["points"], mark["form"], mark["ink"]
+    form, ink = mark["form"], mark["ink"]
+    if form in {"disc", "rect"} and "left" in mark:
+        left, top, right, bottom = (mark[key] for key in ("left", "top", "right", "bottom"))
+        if left >= right or top >= bottom:
+            raise ValueError("authored shape bounds must be ordered left to right and top to bottom")
+        return {"type": "shape", "shape": form, "at": [(left + right) / 2, (top + bottom) / 2],
+                "extent": [right - left, bottom - top], "ink": ink}
+    points = mark["points"]
     if form == "text" and len(points) == 2 and mark["label"].strip():
         return {"type": "text", "at": points, "text": mark["label"]}
     if len(points) == 4:
@@ -454,6 +468,7 @@ def produce(args, call, packet, bundle, out, state, ledger=None):
         raise ValueError("unknown storyteller skill version")
     directed_arc = writer_version in {"v16", "v17"}
     directed_layout = writer_version in {"v15", "v16", "v17"}
+    shape_bounds = directed_layout and os.getenv("RESEARCHED_SHAPE_BOUNDS") == "1"
     if writer_version in {"v12", "v13", "v14"} or directed_layout:
         sources = index(bundle["evidence"]["sources"])
         passages = index(bundle["evidence"]["passages"])
@@ -514,10 +529,14 @@ def produce(args, call, packet, bundle, out, state, ledger=None):
                                 "v9": BAND_LAYOUT, "v10": TYPED_BAND_LAYOUT, "v11": FITTED_BAND_LAYOUT,
                                  "v12": FITTED_BAND_LAYOUT, "v13": FITTED_BAND_LAYOUT, "v14": FITTED_BAND_LAYOUT}
                 if directed_layout:
-                    layout_schema = obj(**{key: DIRECTED_LAYOUTS[beat["visual_kind"]] for key, beat in plans.items()})
+                    layout_schema = obj(**{
+                        key: BOX_LAYOUT if shape_bounds and beat["visual_kind"] == "shapes"
+                        else DIRECTED_LAYOUTS[beat["visual_kind"]] for key, beat in plans.items()
+                    })
                 else:
                     layout_schema = LAYOUT if writer_version == "v4" else obj(**dict.fromkeys(plans, panel_schema[writer_version]))
-                layout = author(f"author-layout-{revision:02d}", SKILLS.parent / layout_version / "layout.md",
+                layout_skill = "layout-bounds.md" if shape_bounds else "layout.md"
+                layout = author(f"author-layout-{revision:02d}", SKILLS.parent / layout_version / layout_skill,
                                 {"presentation": draft, "approved_relationships": content["visible_relationships"],
                                  "approved_facts": content["facts"],
                                  "findings_to_resolve": feedback,
@@ -678,6 +697,10 @@ def run(args):
     if native_publishers := os.getenv("BRIEFGEN_NATIVE_PUBLISHERS"):
         configuration["native_publishers_sha256"] = digest(native_publishers)
         configuration["openstax_books_sha256"] = digest(os.getenv("BRIEFGEN_OPENSTAX_BOOKS", ""))
+        if os.getenv("BRIEFGEN_NATIVE_SAMPLE_ON_EMPTY") == "1":
+            configuration["native_sample_on_empty"] = 4
+    if os.getenv("RESEARCHED_SHAPE_BOUNDS") == "1":
+        configuration["shapes_geometry"] = "bounding-box-v1"
     ledger = None
     if os.getenv("RESEARCHED_SHARED_REPAIR_BUDGET") == "1":
         ledger = out.resolve() / "repair-ledger.sqlite3"

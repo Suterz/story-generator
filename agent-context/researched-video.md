@@ -1,5 +1,9 @@
 # Researched video staging
 
+## 2026-11-30 — Test bounded sampling and an unambiguous shape contract
+
+The paper-bridge layout used apparent corners in an ambiguous points array that the compositor interpreted as center and extent. A separate closed bounds contract names left, top, right and bottom explicitly. The discovery sampler and shape contract are separate opt-ins and preserved in stage configuration.
+
 ## 2026-11-30 — Test publisher-native discovery on unchanged requests
 
 The frozen baseline had no useful document for the paper bridge, ShareAlike, or wind barb. Adding domains to sitemap search instead returned unrelated textbook hits. Live publisher-wide catalogues and the Creative Commons search API expose relevant leads in a small receipt probe. The optional provider uses the existing document broker; leads do not count as sourced facts. The scored baseline is unchanged.
