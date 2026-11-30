@@ -1,5 +1,9 @@
 # Researched video staging
 
+## 2026-11-30 — Wrap complete ruled-card sentences for portrait rendering
+
+Anchoring the full caller question exposed a native one-line width limit. Wrap the same complete sentence into closely grouped support lines, keeping the pronunciation, middle cards and result cue fixed. The exact previously rejected layout passed native composition with this projection.
+
 ## 2026-11-30 — Keep complete opening and payoff thoughts on rule cards
 
 The timed-equation video corrected the early numerical reveal, with bit-identical decoded audio and identical opening and payoff frames. Those unchanged frames still used fragmented prose and exposed the rule in the opening. The optional card compiler now takes the actual request question for the opening and complete sentences of the authored answer for the payoff; the measured middle sequence remains unchanged.

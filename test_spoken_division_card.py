@@ -39,6 +39,8 @@ class SpokenDivisionCardTests(unittest.TestCase):
         baseline = compile_visual_sequence(draft, layouts)
         fixed = compile_visual_sequence(draft, layouts, framing_question=draft["script"][0]["text"])
         self.assertEqual(fixed["beats"][1], baseline["beats"][1])
-        self.assertEqual(fixed["beats"][0]["overlays"][0]["text"], draft["script"][0]["text"])
+        opening = fixed["beats"][0]["overlays"]
+        self.assertEqual(" ".join(row["text"] for row in opening), draft["script"][0]["text"])
+        self.assertTrue(all(row["role"] == "support" and row["at"][0] == .5 for row in opening))
         self.assertEqual(fixed["beats"][2]["overlays"][0]["text"], "2100 is not a leap year.")
         self.assertEqual(fixed["script"], draft["script"])

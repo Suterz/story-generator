@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import textwrap
 import time
 from urllib.error import URLError
 
@@ -209,22 +210,34 @@ def compile_layout(layout, spoken=""):
             "overlays": []}
 
 
+def complete_sentence_card(sentences):
+    top = .24
+    overlays = []
+    for sentence in sentences:
+        lines = textwrap.wrap(sentence, width=28, break_long_words=False, break_on_hyphens=False)
+        for line in lines:
+            overlays.append({"type": "text", "role": "support", "at": [.5, top], "text": line})
+            top += .055
+        top += .07
+    return {"overlays": overlays}
+
+
 def compile_visual_sequence(draft, layouts, *, timed_arithmetic=False, framing_question=None):
     script = index(draft["script"])
     compiled = []
     for i, beat in enumerate(draft["beats"]):
         layout = layouts[beat["id"]]
         spoken = script[beat["utterance_id"]]["text"]
-        if framing_question and layout["kind"] == "rule-card":
+        sentences = []
+        division = SPOKEN_DIVISION.search(spoken) if layout["kind"] == "rule-card" else None
+        if framing_question and layout["kind"] == "rule-card" and not division:
             if i == 0 and len(framing_question) <= 72:
-                layout = {"kind": "rule-card", "rows": [framing_question]}
+                sentences = [framing_question]
             elif i == len(draft["beats"]) - 1:
-                complete = [sentence for sentence in re.split(r"(?<=[.!?])\s+", spoken.strip())
-                            if sentence.endswith(".") and len(sentence) <= 72]
-                if complete:
-                    layout = {"kind": "rule-card", "rows": complete[:2]}
-        panel = compile_layout(layout, spoken)
-        match = SPOKEN_DIVISION.search(spoken) if timed_arithmetic and layout["kind"] == "rule-card" else None
+                sentences = [sentence for sentence in re.split(r"(?<=[.!?])\s+", spoken.strip())
+                             if sentence.endswith(".") and len(sentence) <= 72][:2]
+        panel = complete_sentence_card(sentences) if sentences else compile_layout(layout, spoken)
+        match = division if timed_arithmetic else None
         if not match:
             compiled.append({**beat, **panel})
             continue
