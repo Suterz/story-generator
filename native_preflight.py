@@ -57,6 +57,17 @@ def check_covered_shapes(panel):
                                  "or place the shapes apart.")
 
 
+def check_paper_geometry(panel, session, temp):
+    """Run the actual compositor before submitting authored paper panels."""
+    base = temp / "geometry-paper.png"
+    Image.new("RGB", session.canvas, "white").save(base)
+    try:
+        compose(base, panel.overlays, "", session.values, {}, session.canvas,
+                temp / "geometry-panel.png", temp / "geometry-alpha.png", theme=session.graphic_theme)
+    except NeedsReview as error:
+        raise ValueError(f"{panel.key}: {error}") from error
+
+
 def main():
     raw = json.load(sys.stdin)
     try:
@@ -74,6 +85,8 @@ def main():
                     evidence[beat.id]["panel_png_sha256"] = hashlib.sha256(image.read_bytes()).hexdigest()
                 if raw.get("lesson_contract") == "research/1":
                     check_covered_shapes(panel)
+                    if not panel.daily and panel.overlays:
+                        check_paper_geometry(panel, session, Path(folder))
                 check_label_spacing(panel, session, Path(folder))
     except ValidationError as error:
         for entry in error.errors(include_url=False, include_input=False):

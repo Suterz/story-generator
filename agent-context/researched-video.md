@@ -1,5 +1,22 @@
 # Researched video staging
 
+## 2026-11-30 — Validate paper panels with the real compositor
+
+- The three-beat shadow prototype's first storyboard passed the old
+  preflight. Its opening and evidence each centered a rectangle at x=.70
+  with width .80, beyond the frame. Replaying the unedited marks through
+  Pillow composition rejected both as `shape outside safe bounds`.
+- Research-only preflight now composes the complete projected paper
+  overlays before submitting, so coordinate, spacing and drawable-length
+  errors reach bounded local repair. Exact analytical panels still go
+  through their existing native route. Pixel success at preflight remains
+  separate from meaning at the cue in the final MP4.
+- The existing named-mark verifier detects the zero-contrast discs and a
+  required occluded region on a different illustration. Its fixed 83%
+  retained-area threshold also rejects a clearly visible narrow annulus.
+  Do not reuse this threshold for every visual relationship.
+
+
 ## 2026-11-30 — Bind the visual mode to the local writer's choice
 
 - `layer-repair-shadow`: swapping paint order cleared containment at beats 2
