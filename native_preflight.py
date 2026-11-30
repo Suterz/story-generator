@@ -60,12 +60,14 @@ def check_covered_shapes(panel):
 def check_paper_geometry(panel, session, temp):
     """Run the actual compositor before submitting authored paper panels."""
     base = temp / "geometry-paper.png"
+    output = temp / "geometry-panel.png"
     Image.new("RGB", session.canvas, "white").save(base)
     try:
         compose(base, panel.overlays, "", session.values, {}, session.canvas,
-                temp / "geometry-panel.png", temp / "geometry-alpha.png", theme=session.graphic_theme)
+                output, temp / "geometry-alpha.png", theme=session.graphic_theme)
     except NeedsReview as error:
         raise ValueError(f"{panel.key}: {error}") from error
+    return hashlib.sha256(output.read_bytes()).hexdigest()
 
 
 def main():
@@ -75,18 +77,24 @@ def main():
         video = model.model_validate(raw)
         session = Session.model_validate(video.visual)
         evidence = {}
+        previous = None
         with TemporaryDirectory(prefix="storygen-preflight-") as folder:
             for beat in video.beats:
                 panel = Panel.model_validate({**beat.panel, "key": beat.id,
                                               "parent_panel_id": "a" * 32 if beat.parent else None})
+                raster = None
                 if raw.get("lesson_contract") == "research/1" and panel.daily:
                     image = Path(folder) / "diagram-check.png"
                     evidence[beat.id] = exact(panel.daily.data, session.canvas, image)
-                    evidence[beat.id]["panel_png_sha256"] = hashlib.sha256(image.read_bytes()).hexdigest()
+                    raster = hashlib.sha256(image.read_bytes()).hexdigest()
+                    evidence[beat.id]["panel_png_sha256"] = raster
                 if raw.get("lesson_contract") == "research/1":
                     check_covered_shapes(panel)
                     if not panel.daily and panel.overlays:
-                        check_paper_geometry(panel, session, Path(folder))
+                        raster = check_paper_geometry(panel, session, Path(folder))
+                if raster and previous and raster == previous[1]:
+                    raise ValueError(f"{beat.id}: composed pixels repeat {previous[0]} despite the new visual cue")
+                previous = (beat.id, raster) if raster else None
                 check_label_spacing(panel, session, Path(folder))
     except ValidationError as error:
         for entry in error.errors(include_url=False, include_input=False):
