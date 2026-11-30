@@ -1,5 +1,9 @@
 # Researched video staging
 
+## 2026-11-30 — Preserve worked-case numbers in narration
+
+The calendar repair produced a source-supported brief and a valid changed case, but the author narrated only the general rule. In opt-in staging, explicit numeric inputs in the approved worked scenario must appear in the drafted speech before layout can begin. Qualitative scenarios remain unaffected. This measures number retention; later review must still check the worked reasoning.
+
 ## 2026-11-30 — Derive an unambiguous cue without rewriting speech
 
 The public wind-barb run exposed a compiler-derived three-word prefix that appeared twice at its authored cue. Extend the prefix only until it is unique in that sentence. The archived narration is unchanged; the separate content repair addresses the inaccurate calm-wind example.

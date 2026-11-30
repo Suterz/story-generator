@@ -286,6 +286,18 @@ def check_distinct_visible_beats(beats):
         last = current
 
 
+def check_spoken_case(reference, script):
+    """Preserve the explicit numeric inputs of the accepted worked example."""
+    def numerals(text):
+        pattern = r"(?<![\w.])[-−]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?![\w]|\.[0-9])"
+        return {token.replace(",", "").replace("−", "-") for token in re.findall(pattern, text)}
+
+    expected = numerals(reference["scenario"])
+    present = set().union(*(numerals(row["text"]) for row in script))
+    if missing := expected - present:
+        raise ValueError("narration omitted approved worked-case values: " + ", ".join(sorted(missing)))
+
+
 def repeated_rendered_panels(manifest, decoded):
     cue_by_id = index(decoded["cues"])
     panels = manifest["panels"]
@@ -526,6 +538,7 @@ def produce(args, call, packet, bundle, out, state, ledger=None):
     presentation_revision = None
     layout_only = False
     previous_layout = None
+    bind_example = os.getenv("RESEARCHED_BIND_NUMERIC_EXAMPLE") == "1"
     for revision in (1, 2, 3):
         if revision > 1:
             spend_repair(ledger, out, "storyboard", revision)
@@ -557,6 +570,8 @@ def produce(args, call, packet, bundle, out, state, ledger=None):
                         draft = sections_to_numbered(draft)
                     if writer_version != "v4":
                         draft = number_plan(draft)
+                    if bind_example:
+                        check_spoken_case(content["example"], draft["script"])
                     presentation = draft
                 previous = draft
                 plans = index(draft["beats"])
@@ -742,6 +757,12 @@ def run(args):
         for name, path in repositories.items()
     }
     configuration["runtime_sha256"] = sha(args.runtime) if args.runtime.is_file() else None
+    trial_flags = {name: os.environ[name] for name in (
+        "BRIEFGEN_PROTECT_ASSIGNMENT_SCOPE", "BRIEFGEN_PRESERVE_PASSAGE_CONDITIONS",
+        "BRIEFGEN_VERIFY_LITERAL_TRANSFER", "RESEARCHED_BIND_NUMERIC_EXAMPLE",
+    ) if name in os.environ}
+    if trial_flags:
+        configuration["trial_flags"] = trial_flags
     if native_publishers := os.getenv("BRIEFGEN_NATIVE_PUBLISHERS"):
         configuration["native_publishers_sha256"] = digest(native_publishers)
         configuration["openstax_books_sha256"] = digest(os.getenv("BRIEFGEN_OPENSTAX_BOOKS", ""))
