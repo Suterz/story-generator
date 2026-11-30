@@ -204,7 +204,12 @@ def sections_to_numbered(draft):
         words = re.findall(r"\b[\w'-]+\b", section["text"])
         if not words:
             raise ValueError(f"section {number}: no measurable spoken words")
-        beats.append({"line_number": number, "phrase": " ".join(words[:3]),
+        folded = [word.casefold() for word in words]
+        cue_length = min(3, len(words))
+        while any(folded[offset:offset + cue_length] == folded[:cue_length]
+                  for offset in range(1, len(words) - cue_length + 1)):
+            cue_length += 1
+        beats.append({"line_number": number, "phrase": " ".join(words[:cue_length]),
                       "description": section["description"], "relationship_ids": section["relationship_ids"]})
         if "visual_kind" in section:
             beats[-1]["visual_kind"] = section["visual_kind"]

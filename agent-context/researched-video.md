@@ -1,5 +1,9 @@
 # Researched video staging
 
+## 2026-11-30 — Derive an unambiguous cue without rewriting speech
+
+The public wind-barb run exposed a compiler-derived three-word prefix that appeared twice at its authored cue. Extend the prefix only until it is unique in that sentence. The archived narration is unchanged; the separate content repair addresses the inaccurate calm-wind example.
+
 ## 2026-11-30 — Attach a delivered rejection to its proposed brief repair
 
 A withheld export can propose a targeted brief fix only when a timed observation binds to that exact MP4 and a separate review confirms that the explanation is missing in the accepted brief. The original export and verdict remain in the first attempt. Unit controls cover unsupported quotes and uncertain confirmation; end-to-end positive delivery repair is still an open gate.
