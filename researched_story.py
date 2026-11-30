@@ -82,6 +82,13 @@ VISUAL_SECTIONS = obj(title=TEXT, voice_direction=TEXT, sections=seq(
 DIRECTED_SECTIONS = obj(title=TEXT, voice_direction=TEXT, sections=seq(
     obj(**VISUAL_SECTIONS["properties"]["sections"]["items"]["properties"],
         visual_kind=choices("shapes", "meters", "ray-paths", "shadow-bands")), 3, 5))
+DIRECTED_ARC_SECTION = DIRECTED_SECTIONS["properties"]["sections"]["items"]
+DIRECTED_ARC = obj(
+    title=TEXT, voice_direction=TEXT,
+    opening=obj(**{**DIRECTED_ARC_SECTION["properties"], "visual_kind": choices("shapes")}),
+    evidence=DIRECTED_ARC_SECTION,
+    payoff=DIRECTED_ARC_SECTION,
+)
 DIRECTED_LAYOUTS = {
     schema["properties"]["kind"]["enum"][0]: schema for schema in FITTED_BAND_LAYOUT["anyOf"]
 }
@@ -195,6 +202,13 @@ def bound_story_schema(schema, content):
 
     bound = deepcopy(schema)
     fields = bound["properties"]
+    if "opening" in fields:
+        for section in ("opening", "evidence", "payoff"):
+            spoken = fields[section]["properties"]
+            spoken["fact_ids"] = seq(choices(*index(content["facts"])))
+            spoken["relationship_ids"] = seq(choices(*index(content["visible_relationships"])),
+                                             0 if section == "opening" else 1)
+        return bound
     spoken = fields.get("script", fields.get("sections"))["items"]["properties"]
     spoken["fact_ids"] = seq(choices(*index(content["facts"])))
     if "sections" in fields:
@@ -382,10 +396,10 @@ def produce(args, call, packet, bundle, out, state):
     schemas = {"v1": CANDIDATE, "v2": COMPACT_CANDIDATE, "v3": MARK_CANDIDATE,
                "v4": PLAN_CANDIDATE, "v5": NUMBERED_PLAN, "v6": NUMBERED_PLAN, "v7": NUMBERED_PLAN,
                "v8": INLINE_PLAN, "v9": INLINE_PLAN, "v10": INLINE_PLAN, "v11": INLINE_PLAN, "v12": INLINE_PLAN,
-               "v13": VISUAL_SECTIONS, "v14": VISUAL_SECTIONS, "v15": DIRECTED_SECTIONS}
+               "v13": VISUAL_SECTIONS, "v14": VISUAL_SECTIONS, "v15": DIRECTED_SECTIONS, "v16": DIRECTED_ARC}
     if writer_version not in schemas:
         raise ValueError("unknown storyteller skill version")
-    if writer_version in {"v12", "v13", "v14", "v15"}:
+    if writer_version in {"v12", "v13", "v14", "v15", "v16"}:
         sources = index(bundle["evidence"]["sources"])
         passages = index(bundle["evidence"]["passages"])
         example_origins = set(content["example"]["origin"])
@@ -420,6 +434,9 @@ def produce(args, call, packet, bundle, out, state):
                 if not layout_only:
                     if schemas[writer_version] is INLINE_PLAN:
                         draft = inline_to_numbered(draft)
+                    if writer_version == "v16":
+                        draft["sections"] = [draft.pop(key) for key in ("opening", "evidence", "payoff")]
+                        draft = sections_to_numbered(draft)
                     if schemas[writer_version] in (VISUAL_SECTIONS, DIRECTED_SECTIONS):
                         draft = sections_to_numbered(draft)
                     if writer_version != "v4":
@@ -433,11 +450,11 @@ def produce(args, call, packet, bundle, out, state):
                 if missing:
                     raise ValueError("presentation has no beat for approved relationships: " + ", ".join(sorted(missing)))
                 layout_version = {"v8": "v7", "v10": "v9", "v11": "v9", "v12": "v9",
-                                  "v13": "v9", "v14": "v9"}.get(writer_version, writer_version)
+                                  "v13": "v9", "v14": "v9", "v16": "v15"}.get(writer_version, writer_version)
                 panel_schema = {"v5": PANEL_LAYOUT, "v6": EXACT_LAYOUT, "v7": RESOLVED_LAYOUT, "v8": RESOLVED_LAYOUT,
                                 "v9": BAND_LAYOUT, "v10": TYPED_BAND_LAYOUT, "v11": FITTED_BAND_LAYOUT,
                                  "v12": FITTED_BAND_LAYOUT, "v13": FITTED_BAND_LAYOUT, "v14": FITTED_BAND_LAYOUT}
-                if writer_version == "v15":
+                if writer_version in {"v15", "v16"}:
                     layout_schema = obj(**{key: DIRECTED_LAYOUTS[beat["visual_kind"]] for key, beat in plans.items()})
                 else:
                     layout_schema = LAYOUT if writer_version == "v4" else obj(**dict.fromkeys(plans, panel_schema[writer_version]))
@@ -475,12 +492,13 @@ def produce(args, call, packet, bundle, out, state):
                              "observation": str(error), "correction": "Repair the authored geometry or cue."})
         else:
             save(out / f"native-diagram-evidence-{revision:02d}.json", native_evidence)
-        editor_version = "v1" if writer_version == "v1" else "v3" if writer_version in {"v11", "v12", "v13", "v14", "v15"} else "v2"
+        editor_version = ("v1" if writer_version == "v1" else
+                          "v3" if writer_version in {"v11", "v12", "v13", "v14", "v15", "v16"} else "v2")
         critique_skill = SKILLS.parent / editor_version / "critique.md"
         critique = call(f"story-critique-{revision:02d}", critique_skill,
                         {**author_packet, "draft": draft, "actual_preflight_evidence": native_evidence},
                         CRITIQUE, 1350)
-        layout_only = (writer_version in {"v14", "v15"} and len(feedback) == 1
+        layout_only = (writer_version in {"v14", "v15", "v16"} and len(feedback) == 1
                        and feedback[0]["observation"].startswith("native renderer preflight:")
                        and not critique["findings"])
         feedback.extend(critique["findings"])
@@ -516,7 +534,7 @@ def produce(args, call, packet, bundle, out, state):
     save(out / "story.json", story)
     state["storyboard_revisions"] = revision - 1
     required_relationships = index(content["visible_relationships"])
-    if writer_version in {"v12", "v13", "v14", "v15"}:
+    if writer_version in {"v12", "v13", "v14", "v15", "v16"}:
         check_schema = obj(requirements=seq(obj(id=ID, question=TEXT, fact_ids=IDS,
                    visual_relationship_ids=seq(choices(*required_relationships))), 1, 12))
         checks = call("derive-review", SKILLS.parent / "v12/derive.md", packet, check_schema, 1400)
