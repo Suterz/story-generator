@@ -1,5 +1,9 @@
 # Researched video staging
 
+## 2026-11-30 — Compile the worked equation instead of shortening it
+
+A calendar narration correctly worked 2100 divided by 400, but the free short-line layout omitted the decisive denominator. The opt-in rule-card compiler reuses and verifies the narrated division as one centered line, plus its whole-number decision. The same-speech replay passed real native preflight. Generated opening and payoff labels remain subject to media quality review.
+
 ## 2026-11-30 — Preserve worked-case numbers in narration
 
 The calendar repair produced a source-supported brief and a valid changed case, but the author narrated only the general rule. In opt-in staging, explicit numeric inputs in the approved worked scenario must appear in the drafted speech before layout can begin. Qualitative scenarios remain unaffected. This measures number retention; later review must still check the worked reasoning.

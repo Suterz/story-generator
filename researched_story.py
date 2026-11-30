@@ -103,6 +103,8 @@ BOX_LAYOUT = obj(kind=choices("shapes"), shapes=seq({"anyOf": [
     obj(form=choices("line"), points=seq(NORM, 4, 4), label=choices(""), ink=choices("ink", "accent", "pale")),
     BOX_MARK,
 ]}, 1, 9))
+RULE_CARD = obj(kind=choices("rule-card"), rows=seq(
+    {"type": "string", "minLength": 1, "maxLength": 24}, 2, 4))
 CHECKS = obj(requirements=seq(obj(id=ID, question=TEXT, fact_ids=IDS), 1, 12))
 MEDIA_REVIEW = obj(status=choices("draft_ready", "withheld"),
                    findings=seq(obj(requirement_id=ID, beat_id=ID,
@@ -168,8 +170,35 @@ def layout_overlay(mark):
     raise ValueError("authored diagram mark has the wrong number of coordinates or an empty label")
 
 
-def compile_layout(layout):
+def spoken_division_card(spoken):
+    match = re.search(r"\b([0-9]{1,8}) divided by ([0-9]{1,8}) (?:equals|is) "
+                      r"([0-9]{1,8}(?:\.[0-9]{1,6})?)(?!\d|\.[0-9])", spoken, re.I)
+    if not match:
+        return None
+    value, divisor, displayed = match.groups()
+    result = Fraction(displayed)
+    if int(divisor) == 0 or result != Fraction(int(value), int(divisor)):
+        raise ValueError("the pronounced division contradicts its computed result")
+    equation = f"{value} ÷ {divisor} = {displayed}"
+    if len(equation) > 24:
+        raise ValueError("the worked equation is too long for a rule card")
+    suffix = spoken[match.end():]
+    rows = [equation]
+    if re.match(r"\s*(?:,\s*which|\.\s*(?:that|it))\s+is not a whole number\b", suffix, re.I):
+        if result.denominator == 1:
+            raise ValueError("the spoken whole-number decision contradicts its computed result")
+        rows.append("Not a whole number")
+    return rows
+
+
+def compile_layout(layout, spoken=""):
     kind = layout["kind"]
+    if kind == "rule-card":
+        rows = spoken_division_card(spoken) or [line.strip() for line in layout["rows"]]
+        if any(not line for line in rows) or len(set(rows)) != len(rows):
+            raise ValueError("rule card requires distinct nonempty labels")
+        return {"overlays": [{"type": "text", "at": [.5, .23 + .16 * i], "text": row}
+                             for i, row in enumerate(rows)]}
     if kind == "shapes":
         return {"overlays": [layout_overlay(shape) for shape in layout["shapes"]]}
     return {"diagram": {"operation": kind, **{k: value for k, value in layout.items() if k != "kind"}},
@@ -523,6 +552,7 @@ def produce(args, call, packet, bundle, out, state, ledger=None):
     directed_arc = writer_version in {"v16", "v17"}
     directed_layout = writer_version in {"v15", "v16", "v17"}
     shape_bounds = directed_layout and os.getenv("RESEARCHED_SHAPE_BOUNDS") == "1"
+    rule_cards = directed_layout and os.getenv("RESEARCHED_RULE_CARDS") == "1"
     if writer_version in {"v12", "v13", "v14"} or directed_layout:
         sources = index(bundle["evidence"]["sources"])
         passages = index(bundle["evidence"]["passages"])
@@ -586,13 +616,14 @@ def produce(args, call, packet, bundle, out, state, ledger=None):
                                 "v9": BAND_LAYOUT, "v10": TYPED_BAND_LAYOUT, "v11": FITTED_BAND_LAYOUT,
                                  "v12": FITTED_BAND_LAYOUT, "v13": FITTED_BAND_LAYOUT, "v14": FITTED_BAND_LAYOUT}
                 if directed_layout:
+                    shapes = RULE_CARD if rule_cards else BOX_LAYOUT if shape_bounds else DIRECTED_LAYOUTS["shapes"]
                     layout_schema = obj(**{
-                        key: BOX_LAYOUT if shape_bounds and beat["visual_kind"] == "shapes"
+                        key: shapes if beat["visual_kind"] == "shapes"
                         else DIRECTED_LAYOUTS[beat["visual_kind"]] for key, beat in plans.items()
                     })
                 else:
                     layout_schema = LAYOUT if writer_version == "v4" else obj(**dict.fromkeys(plans, panel_schema[writer_version]))
-                layout_skill = "layout-bounds.md" if shape_bounds else "layout.md"
+                layout_skill = "layout-rule-card.md" if rule_cards else "layout-bounds.md" if shape_bounds else "layout.md"
                 layout = author(f"author-layout-{revision:02d}", SKILLS.parent / layout_version / layout_skill,
                                 {"presentation": draft, "approved_relationships": content["visible_relationships"],
                                  "approved_facts": content["facts"],
@@ -604,8 +635,10 @@ def produce(args, call, packet, bundle, out, state, ledger=None):
                 if panels.keys() != plans.keys():
                     raise ValueError("authored visual layouts do not match the model's beat IDs")
                 if writer_version not in {"v4", "v5"}:
-                    draft = {**draft, "beats": [{**beat, **compile_layout(panels[beat["id"]])}
-                                               for beat in draft["beats"]]}
+                    spoken = index(draft["script"])
+                    draft = {**draft, "beats": [{**beat, **compile_layout(
+                        panels[beat["id"]], spoken[beat["utterance_id"]]["text"])}
+                                                for beat in draft["beats"]]}
                 else:
                     draft = {**draft, "beats": [{**beat, "rays": panels[beat["id"]]["rays"],
                              "overlays": [layout_overlay(shape) for shape in panels[beat["id"]]["shapes"]]}
@@ -768,7 +801,9 @@ def run(args):
         configuration["openstax_books_sha256"] = digest(os.getenv("BRIEFGEN_OPENSTAX_BOOKS", ""))
         if os.getenv("BRIEFGEN_NATIVE_SAMPLE_ON_EMPTY") == "1":
             configuration["native_sample_on_empty"] = 4
-    if os.getenv("RESEARCHED_SHAPE_BOUNDS") == "1":
+    if os.getenv("RESEARCHED_RULE_CARDS") == "1":
+        configuration["shapes_geometry"] = "spoken-rule-card-v2"
+    elif os.getenv("RESEARCHED_SHAPE_BOUNDS") == "1":
         configuration["shapes_geometry"] = "bounding-box-v1"
     ledger = None
     if os.getenv("RESEARCHED_SHARED_REPAIR_BUDGET") == "1":
