@@ -365,7 +365,15 @@ def presentation_content(content):
     return {**{key: content[key] for key in fields}, "teaching_order": teaching_order}
 
 
-def produce(args, call, packet, bundle, out, state):
+def spend_repair(ledger, stage, operation, revision):
+    if ledger is not None:
+        from briefgen.repair_budget import claim
+
+        if claim(ledger, str(stage.resolve()), operation, revision) is None:
+            raise Stop("repair_budget_exhausted", "The job has used all three content repairs.")
+
+
+def produce(args, call, packet, bundle, out, state, ledger=None):
     from review_daily import inspect_media, visual_windows
     from storygen import render
 
@@ -428,6 +436,8 @@ def produce(args, call, packet, bundle, out, state):
     layout_only = False
     previous_layout = None
     for revision in (1, 2, 3):
+        if revision > 1:
+            spend_repair(ledger, out, "storyboard", revision)
         try:
             writer_content = presentation_content(content) if writer_version == "v17" else content
             prompt = {**author_packet, "content": writer_content, "required_repairs": feedback}
@@ -631,6 +641,10 @@ def run(args):
         for name, path in repositories.items()
     }
     configuration["runtime_sha256"] = sha(args.runtime) if args.runtime.is_file() else None
+    ledger = None
+    if os.getenv("RESEARCHED_SHARED_REPAIR_BUDGET") == "1":
+        ledger = out.resolve() / "repair-ledger.sqlite3"
+        configuration["repair_budget"] = "shared-content-v1"
     config_path = out / "workflow-config.json"
     if config_path.exists() and read(config_path) != configuration:
         raise ValueError("workflow configuration changed; use a new run directory")
@@ -642,6 +656,9 @@ def run(args):
         print(final.read_text(), end="")
         return
     environment = {**os.environ}
+    environment.pop("BRIEFGEN_REPAIR_LEDGER", None)
+    if ledger is not None:
+        environment["BRIEFGEN_REPAIR_LEDGER"] = str(ledger)
     if args.video_repo:
         os.environ["DAILY_VIDEO_REPO"] = str(args.video_repo.resolve())
     if args.frames_repo:
@@ -683,6 +700,7 @@ def run(args):
                     if args.topic_request:
                         command.append("--text")
                     if attempt > 1:
+                        spend_repair(ledger, stage, "return-to-brief", attempt)
                         feedback = stage / "upstream-finding.json"
                         save(feedback, previous)
                         command.extend(["--feedback", str(feedback)])
@@ -702,7 +720,7 @@ def run(args):
                     bundle = incoming
                 packet = evidence_packet(bundle)
                 save(stage / "input-bundle.json", bundle)
-                produce(stage_args, Calls(stage, args.runtime, model, args.lease), packet, bundle, stage, state)
+                produce(stage_args, Calls(stage, args.runtime, model, args.lease), packet, bundle, stage, state, ledger)
             except Stop as error:
                 state.update(status=error.status, reason=error.reason)
             except TimeoutError:

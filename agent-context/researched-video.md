@@ -1,5 +1,9 @@
 # Researched video staging
 
+## 2026-11-30 — Share the durable content repair budget
+
+Opt-in staging runs share three repair tickets with brief synthesis. Local rewrites and a return to the brief worker spend from the same ledger, whose next ticket survives restart. The frozen baseline still uses the historical route. Artifact-bound owner repair and delivered-media proof are separate work.
+
 ## 2026-11-30 — Validate paper panels with the real compositor
 
 - The three-beat shadow prototype's first storyboard passed the old
