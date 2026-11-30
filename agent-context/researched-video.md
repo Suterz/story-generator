@@ -1,5 +1,9 @@
 # Researched video staging
 
+## 2026-11-30 — Attach a delivered rejection to its proposed brief repair
+
+A withheld export can propose a targeted brief fix only when a timed observation binds to that exact MP4 and a separate review confirms that the explanation is missing in the accepted brief. The original export and verdict remain in the first attempt. Unit controls cover unsupported quotes and uncertain confirmation; end-to-end positive delivery repair is still an open gate.
+
 ## 2026-11-30 — Test bounded sampling and an unambiguous shape contract
 
 The paper-bridge layout used apparent corners in an ambiguous points array that the compositor interpreted as center and extent. A separate closed bounds contract names left, top, right and bottom explicitly. The discovery sampler and shape contract are separate opt-ins and preserved in stage configuration.

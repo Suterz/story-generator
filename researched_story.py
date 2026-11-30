@@ -418,6 +418,43 @@ def verify_intake_gaps(call, out, request, content, findings):
     return checked
 
 
+def verify_delivered_brief_gap(call, out, request, content, verdict, delivered):
+    """Route a media rejection upstream only when it binds to a real brief gap."""
+    by_beat = {row["beat_id"]: row for row in delivered}
+    steps = [content["introduction"], *content["steps"], content["conclusion"]]
+    finding_ids = {"type": "integer", "minimum": 1, "maximum": len(verdict["timed_findings"])}
+    packet = {"mp4_sha256": verdict["mp4_sha256"], "question": request["question"],
+              "objective": request["objective"], "requirements": verdict["requirements"]["requirements"],
+              "steps": steps, "findings": verdict["timed_findings"], "delivered": delivered}
+    decision = call("delivered-owner", SKILLS.parent / "v5/delivered-owner.md", packet,
+                    obj(status=choices("brief_gap", "downstream_or_uncertain"), finding_number=finding_ids,
+                        step_id=choices("", *(step["id"] for step in steps)),
+                        quote={"type": "string"}, missing_inference={"type": "string"}), 850)
+    event = verdict["timed_findings"][decision["finding_number"] - 1]
+    observed = by_beat[event["beat_id"]]
+    quote = decision["quote"].strip()
+    bound = (decision["status"] == "brief_gap" and bool(decision["step_id"] and decision["missing_inference"].strip())
+             and len(quote.split()) >= 4 and (quote in observed["asr"] or quote in observed["observed_pixels"]))
+    disposition = "no_confirmed_brief_gap"
+    findings = []
+    if bound:
+        confirmation = call(
+            "delivered-brief-confirmation", SKILLS.parent / "v5/verify-gap.md",
+            {"question": request["question"], "objective": request["objective"],
+             "observation": decision["missing_inference"], "candidate_steps": steps},
+            obj(status=choices("present", "absent", "uncertain"),
+                step_id={"type": "string"}, quote={"type": "string"}), 450)
+        if confirmation["status"] == "absent" and not (confirmation["quote"] or confirmation["step_id"]):
+            findings = [{"kind": "missing_step", "location": decision["step_id"],
+                         "observation": decision["missing_inference"],
+                         "correction": "Explain this missing inference at the cited step.", "evidence_ids": []}]
+            disposition = "return_to_brief"
+    save(out / "delivered-owner-decision.json", {"mp4_sha256": verdict["mp4_sha256"],
+                                                "event": event, "decision": decision, "quote_bound": bound,
+                                                "disposition": disposition, "findings": findings})
+    return findings
+
+
 def produce(args, call, packet, bundle, out, state, ledger=None):
     from review_daily import inspect_media, visual_windows
     from storygen import render
@@ -660,8 +697,14 @@ def produce(args, call, packet, bundle, out, state, ledger=None):
         raise ValueError("review hash differs from the downloaded export")
     save(out / "local-verdict.json", verdict)
     state.update(status=review["status"], mp4_sha256=verdict["mp4_sha256"], verdict_sha256=digest(verdict),
-                 delivery_authorized=False, findings=verdict["timed_findings"], arithmetic_conflicts=conflicts,
-                 repeated_rendered_panels=repeated)
+                  delivery_authorized=False, findings=verdict["timed_findings"], arithmetic_conflicts=conflicts,
+                  repeated_rendered_panels=repeated)
+    if (ledger is not None and os.getenv("RESEARCHED_DELIVERED_BRIEF_RETURN") == "1"
+            and review["status"] == "withheld" and not conflicts and not repeated):
+        findings = verify_delivered_brief_gap(call, out, request, content, verdict, delivered)
+        if findings:
+            state["findings"] = findings
+            raise Stop("brief_repair_required", "Delivered review confirmed a missing explanation in the brief.")
 
 
 def run(args):
@@ -705,6 +748,8 @@ def run(args):
     if os.getenv("RESEARCHED_SHARED_REPAIR_BUDGET") == "1":
         ledger = out.resolve() / "repair-ledger.sqlite3"
         configuration["repair_budget"] = "shared-content-v1"
+        if os.getenv("RESEARCHED_DELIVERED_BRIEF_RETURN") == "1":
+            configuration["delivered_brief_return"] = "v1"
     config_path = out / "workflow-config.json"
     if config_path.exists() and read(config_path) != configuration:
         raise ValueError("workflow configuration changed; use a new run directory")
@@ -770,8 +815,13 @@ def run(args):
                             source = out / "research"
                             rejected = read(out / "input-bundle.json")
                             handoff = stage / "repair-handoff.json"
-                            save(handoff, {"research_directory": str(source.resolve()),
-                                           "bundle_sha256": digest(rejected), "findings": previous})
+                            return_data = {"research_directory": str(source.resolve()),
+                                           "bundle_sha256": digest(rejected), "findings": previous}
+                            if (out / "delivered-owner-decision.json").is_file():
+                                owner = read(out / "delivered-owner-decision.json")
+                                if owner["disposition"] == "return_to_brief":
+                                    return_data["delivered_owner"] = owner
+                            save(handoff, return_data)
                             command.extend(["--repair-handoff", str(handoff)])
                             snapshots = source / "retrieval"
                     done = subprocess.run(command, env=environment, check=False, timeout=5400,
