@@ -170,12 +170,16 @@ def layout_overlay(mark):
     raise ValueError("authored diagram mark has the wrong number of coordinates or an empty label")
 
 
+SPOKEN_DIVISION = re.compile(
+    r"\b(?P<value>[0-9]{1,8}) divided by (?P<divisor>[0-9]{1,8}) "
+    r"(?P<reveal>(?:equals|is) (?P<result>[0-9]{1,8}(?:\.[0-9]{1,6})?))(?!\d|\.[0-9])", re.I)
+
+
 def spoken_division_card(spoken):
-    match = re.search(r"\b([0-9]{1,8}) divided by ([0-9]{1,8}) (?:equals|is) "
-                      r"([0-9]{1,8}(?:\.[0-9]{1,6})?)(?!\d|\.[0-9])", spoken, re.I)
+    match = SPOKEN_DIVISION.search(spoken)
     if not match:
         return None
-    value, divisor, displayed = match.groups()
+    value, divisor, displayed = match["value"], match["divisor"], match["result"]
     result = Fraction(displayed)
     if int(divisor) == 0 or result != Fraction(int(value), int(divisor)):
         raise ValueError("the pronounced division contradicts its computed result")
@@ -203,6 +207,24 @@ def compile_layout(layout, spoken=""):
         return {"overlays": [layout_overlay(shape) for shape in layout["shapes"]]}
     return {"diagram": {"operation": kind, **{k: value for k, value in layout.items() if k != "kind"}},
             "overlays": []}
+
+
+def compile_visual_sequence(draft, layouts, *, timed_arithmetic=False):
+    script = index(draft["script"])
+    compiled = []
+    for beat in draft["beats"]:
+        layout = layouts[beat["id"]]
+        spoken = script[beat["utterance_id"]]["text"]
+        panel = compile_layout(layout, spoken)
+        match = SPOKEN_DIVISION.search(spoken) if timed_arithmetic and layout["kind"] == "rule-card" else None
+        if not match:
+            compiled.append({**beat, **panel})
+            continue
+        question = compile_layout({"kind": "rule-card",
+                                   "rows": [f"{match['value']} ÷ {match['divisor']} = ?"]})
+        compiled.append({**beat, **question})
+        compiled.append({**beat, **panel, "id": f"{beat['id']}-answer", "phrase": match["reveal"]})
+    return {**draft, "beats": compiled}
 
 
 def number_plan(draft):
@@ -635,10 +657,8 @@ def produce(args, call, packet, bundle, out, state, ledger=None):
                 if panels.keys() != plans.keys():
                     raise ValueError("authored visual layouts do not match the model's beat IDs")
                 if writer_version not in {"v4", "v5"}:
-                    spoken = index(draft["script"])
-                    draft = {**draft, "beats": [{**beat, **compile_layout(
-                        panels[beat["id"]], spoken[beat["utterance_id"]]["text"])}
-                                                for beat in draft["beats"]]}
+                    draft = compile_visual_sequence(
+                        draft, panels, timed_arithmetic=os.getenv("RESEARCHED_TIME_ARITHMETIC_REVEAL") == "1")
                 else:
                     draft = {**draft, "beats": [{**beat, "rays": panels[beat["id"]]["rays"],
                              "overlays": [layout_overlay(shape) for shape in panels[beat["id"]]["shapes"]]}
@@ -793,6 +813,7 @@ def run(args):
     trial_flags = {name: os.environ[name] for name in (
         "BRIEFGEN_PROTECT_ASSIGNMENT_SCOPE", "BRIEFGEN_PRESERVE_PASSAGE_CONDITIONS",
         "BRIEFGEN_VERIFY_LITERAL_TRANSFER", "RESEARCHED_BIND_NUMERIC_EXAMPLE",
+        "RESEARCHED_TIME_ARITHMETIC_REVEAL",
     ) if name in os.environ}
     if trial_flags:
         configuration["trial_flags"] = trial_flags

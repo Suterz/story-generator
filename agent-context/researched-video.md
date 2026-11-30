@@ -1,5 +1,9 @@
 # Researched video staging
 
+## 2026-11-30 — Reveal the worked result at the matching spoken cue
+
+The ordinary calendar export passed machine review but displayed 5.25 at 13.27 seconds, before the audible result at 26.34 seconds. The optional worked-division card now starts with only the operands and adds its complete result at the unique spoken equals phrase. The underlying narration does not change. Exact delivery still needs editorial review; the old machine verdict remains preserved.
+
 ## 2026-11-30 — Compile the worked equation instead of shortening it
 
 A calendar narration correctly worked 2100 divided by 400, but the free short-line layout omitted the decisive denominator. The opt-in rule-card compiler reuses and verifies the narrated division as one centered line, plus its whole-number decision. The same-speech replay passed real native preflight. Generated opening and payoff labels remain subject to media quality review.
