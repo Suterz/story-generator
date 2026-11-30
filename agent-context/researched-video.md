@@ -1,5 +1,9 @@
 # Researched video staging
 
+## 2026-11-30 — Test publisher-native discovery on unchanged requests
+
+The frozen baseline had no useful document for the paper bridge, ShareAlike, or wind barb. Adding domains to sitemap search instead returned unrelated textbook hits. Live publisher-wide catalogues and the Creative Commons search API expose relevant leads in a small receipt probe. The optional provider uses the existing document broker; leads do not count as sourced facts. The scored baseline is unchanged.
+
 ## 2026-11-30 — Bind missing-step repair to existing prose and evidence
 
 Topic 21 was withheld for missing its 2100 inference even though the saved brief states it. The first quote recheck inverted the good/bad controls. Requiring the literal case values in the corroborating span corrected both. The opt-in upstream handoff now identifies the exact rejected bundle. It does not yet attribute delivered-media issues to their owners.

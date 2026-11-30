@@ -675,6 +675,9 @@ def run(args):
         for name, path in repositories.items()
     }
     configuration["runtime_sha256"] = sha(args.runtime) if args.runtime.is_file() else None
+    if native_publishers := os.getenv("BRIEFGEN_NATIVE_PUBLISHERS"):
+        configuration["native_publishers_sha256"] = digest(native_publishers)
+        configuration["openstax_books_sha256"] = digest(os.getenv("BRIEFGEN_OPENSTAX_BOOKS", ""))
     ledger = None
     if os.getenv("RESEARCHED_SHARED_REPAIR_BUDGET") == "1":
         ledger = out.resolve() / "repair-ledger.sqlite3"
