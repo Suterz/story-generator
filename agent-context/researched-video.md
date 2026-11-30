@@ -1,5 +1,22 @@
 # Researched video staging
 
+## 2026-11-30 — Bind the visual mode to the local writer's choice
+
+- `layer-repair-shadow`: swapping paint order cleared containment at beats 2
+  and 5, but the wider mark still contributed zero pixels against the wall.
+  The supposedly different beats were pixel-identical at phone size. W3C
+  [non-text contrast guidance](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
+  distinguishes the essential graphic from decorative changes.
+- V15 lets the local writer choose the exact visual operation at its cue and
+  constrains the layout call to that mode. It can use existing ray and
+  common-scale band renderers; no topic-name branch or renderer-generated
+  narration. V5 reader intake tests the actual objective against the whole
+  explanation. Both are selectable staging candidates.
+- A detached, otherwise matching checkout with only the narrative skill
+  absent cleared intake and withheld before submission. Receipt:
+  `researched-video/astra-build/writer-skill-off/terminal-outcome.json`.
+
+
 ## 2026-11-29 — Locate the earliest failed handoff
 
 - Sentence-boundary evidence retrieval on the same CCNY document recovered
