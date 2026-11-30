@@ -373,6 +373,37 @@ def spend_repair(ledger, stage, operation, revision):
             raise Stop("repair_budget_exhausted", "The job has used all three content repairs.")
 
 
+def verify_intake_gaps(call, out, request, content, findings):
+    """A missing-step allegation may refer to the wrong paragraph."""
+    steps = [content["introduction"], *content["steps"], content["conclusion"]]
+    checked = []
+    for i, finding in enumerate(findings, 1):
+        if finding["kind"] != "missing_step":
+            checked.append(finding)
+            continue
+        numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", finding["observation"]))
+        candidates = [row for row in steps
+                      if numbers <= set(re.findall(r"\b\d+(?:\.\d+)?\b", row["explanation"]))]
+        answer = {"status": "absent", "step_id": "", "quote": ""}
+        if candidates:
+            answer = call(f"intake-gap-{i:02d}", SKILLS.parent / "v5/verify-gap.md",
+                          {"question": request["question"], "objective": request["objective"],
+                           "observation": finding["observation"], "candidate_steps": candidates},
+                          obj(status=choices("present", "absent", "uncertain"),
+                              step_id={"type": "string"}, quote={"type": "string"}), 450)
+        step = next((row for row in candidates if row["id"] == answer["step_id"]), None)
+        quote = answer["quote"].strip()
+        grounded = (answer["status"] == "present" and step is not None
+                    and len(quote.split()) >= 5 and quote in step["explanation"]
+                    and numbers <= set(re.findall(r"\b\d+(?:\.\d+)?\b", quote)))
+        save(out / f"intake-gap-{i:02d}-decision.json",
+             {"finding": finding, "content_sha256": digest(content), "adjudication": answer,
+              "disposition": "already_present" if grounded else "retain_finding"})
+        if not grounded:
+            checked.append(finding)
+    return checked
+
+
 def produce(args, call, packet, bundle, out, state, ledger=None):
     from review_daily import inspect_media, visual_windows
     from storygen import render
@@ -395,9 +426,12 @@ def produce(args, call, packet, bundle, out, state, ledger=None):
         if not accepted["findings"] and (
                 not bridge["quote"].strip() or not any(bridge["quote"] in step["explanation"] for step in prose)):
             raise Stop("withheld", "The first-time-reader reviewer did not corroborate its claimed explanation.")
-    if accepted["findings"]:
-        state["findings"] = accepted["findings"]
-        if any(f["kind"] == "capability" for f in accepted["findings"]):
+    findings = accepted["findings"]
+    if ledger is not None and findings:
+        findings = verify_intake_gaps(call, out, request, content, findings)
+    if findings:
+        state["findings"] = findings
+        if any(f["kind"] == "capability" for f in findings):
             raise Stop("capability_unsupported", "An essential visual relationship is unsupported.")
         raise Stop("brief_repair_required", "Independent intake found a substantive gap.")
     if not os.getenv("STORYGEN_VALIDATOR_PYTHON"):
@@ -699,11 +733,21 @@ def run(args):
                                "--weights", str(model), "--lease", str(args.lease)]
                     if args.topic_request:
                         command.append("--text")
+                    snapshots = revisions / "retrieval"
                     if attempt > 1:
                         spend_repair(ledger, stage, "return-to-brief", attempt)
-                        feedback = stage / "upstream-finding.json"
-                        save(feedback, previous)
-                        command.extend(["--feedback", str(feedback)])
+                        if ledger is None:
+                            feedback = stage / "upstream-finding.json"
+                            save(feedback, previous)
+                            command.extend(["--feedback", str(feedback)])
+                        else:
+                            source = out / "research"
+                            rejected = read(out / "input-bundle.json")
+                            handoff = stage / "repair-handoff.json"
+                            save(handoff, {"research_directory": str(source.resolve()),
+                                           "bundle_sha256": digest(rejected), "findings": previous})
+                            command.extend(["--repair-handoff", str(handoff)])
+                            snapshots = source / "retrieval"
                     done = subprocess.run(command, env=environment, check=False, timeout=5400,
                                           capture_output=True, text=True)
                     if done.returncode:
@@ -715,7 +759,7 @@ def run(args):
                     bundle = read(revisions / "bundle.json")
                     if research["bundle_sha256"] != digest(bundle):
                         raise ValueError("content bundle changed after research acceptance")
-                    verify_snapshots(bundle["evidence"], revisions / "retrieval")
+                    verify_snapshots(bundle["evidence"], snapshots)
                 else:
                     bundle = incoming
                 packet = evidence_packet(bundle)

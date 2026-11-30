@@ -1,5 +1,9 @@
 # Researched video staging
 
+## 2026-11-30 — Bind missing-step repair to existing prose and evidence
+
+Topic 21 was withheld for missing its 2100 inference even though the saved brief states it. The first quote recheck inverted the good/bad controls. Requiring the literal case values in the corroborating span corrected both. The opt-in upstream handoff now identifies the exact rejected bundle. It does not yet attribute delivered-media issues to their owners.
+
 ## 2026-11-30 — Share the durable content repair budget
 
 Opt-in staging runs share three repair tickets with brief synthesis. Local rewrites and a return to the brief worker spend from the same ledger, whose next ticket survives restart. The frozen baseline still uses the historical route. Artifact-bound owner repair and delivered-media proof are separate work.
