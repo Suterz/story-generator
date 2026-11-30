@@ -352,7 +352,17 @@ def evidence_packet(bundle):
     return {"request": request, "content": brief["content"], "evidence": [
         {"id": row["id"], "quote": row["quote"], "scope": row["requirements"]}
         for row in pack["passages"] if any(row["id"] in f["evidence_ids"] for f in brief["content"]["facts"])
-        or row["id"] in brief["content"]["example"]["origin"]]}
+                or row["id"] in brief["content"]["example"]["origin"]]}
+
+
+def presentation_content(content):
+    """Give the writer the instructional dependencies without prose to recite."""
+    fields = ("facts", "terms", "example", "derivations", "transfer", "visible_relationships")
+    teaching_order = [
+        {"id": step["id"], "fact_ids": step["fact_ids"], "requires": step["requires"]}
+        for step in (content["introduction"], *content["steps"], content["conclusion"])
+    ]
+    return {**{key: content[key] for key in fields}, "teaching_order": teaching_order}
 
 
 def produce(args, call, packet, bundle, out, state):
@@ -396,10 +406,13 @@ def produce(args, call, packet, bundle, out, state):
     schemas = {"v1": CANDIDATE, "v2": COMPACT_CANDIDATE, "v3": MARK_CANDIDATE,
                "v4": PLAN_CANDIDATE, "v5": NUMBERED_PLAN, "v6": NUMBERED_PLAN, "v7": NUMBERED_PLAN,
                "v8": INLINE_PLAN, "v9": INLINE_PLAN, "v10": INLINE_PLAN, "v11": INLINE_PLAN, "v12": INLINE_PLAN,
-               "v13": VISUAL_SECTIONS, "v14": VISUAL_SECTIONS, "v15": DIRECTED_SECTIONS, "v16": DIRECTED_ARC}
+               "v13": VISUAL_SECTIONS, "v14": VISUAL_SECTIONS, "v15": DIRECTED_SECTIONS,
+               "v16": DIRECTED_ARC, "v17": DIRECTED_ARC}
     if writer_version not in schemas:
         raise ValueError("unknown storyteller skill version")
-    if writer_version in {"v12", "v13", "v14", "v15", "v16"}:
+    directed_arc = writer_version in {"v16", "v17"}
+    directed_layout = writer_version in {"v15", "v16", "v17"}
+    if writer_version in {"v12", "v13", "v14"} or directed_layout:
         sources = index(bundle["evidence"]["sources"])
         passages = index(bundle["evidence"]["passages"])
         example_origins = set(content["example"]["origin"])
@@ -416,12 +429,14 @@ def produce(args, call, packet, bundle, out, state):
     previous_layout = None
     for revision in (1, 2, 3):
         try:
-            prompt = {**author_packet, "required_repairs": feedback}
+            writer_content = presentation_content(content) if writer_version == "v17" else content
+            prompt = {**author_packet, "content": writer_content, "required_repairs": feedback}
             if previous is not None:
                 prompt["previous_presentation"] = {"script": previous["script"],
                          "visual_sequence": [{k: v for k, v in beat.items() if k not in {"marks", "overlays", "rays"}}
                                              for beat in previous["beats"]]}
-            narrative_version = {"v6": "v5", "v7": "v5", "v9": "v8", "v10": "v8", "v11": "v8"}.get(writer_version, writer_version)
+            narrative_version = {"v6": "v5", "v7": "v5", "v9": "v8", "v10": "v8", "v11": "v8",
+                                 "v17": "v16"}.get(writer_version, writer_version)
             if layout_only:
                 draft = presentation
             else:
@@ -434,7 +449,7 @@ def produce(args, call, packet, bundle, out, state):
                 if not layout_only:
                     if schemas[writer_version] is INLINE_PLAN:
                         draft = inline_to_numbered(draft)
-                    if writer_version == "v16":
+                    if directed_arc:
                         draft["sections"] = [draft.pop(key) for key in ("opening", "evidence", "payoff")]
                         draft = sections_to_numbered(draft)
                     if schemas[writer_version] in (VISUAL_SECTIONS, DIRECTED_SECTIONS):
@@ -450,11 +465,11 @@ def produce(args, call, packet, bundle, out, state):
                 if missing:
                     raise ValueError("presentation has no beat for approved relationships: " + ", ".join(sorted(missing)))
                 layout_version = {"v8": "v7", "v10": "v9", "v11": "v9", "v12": "v9",
-                                  "v13": "v9", "v14": "v9", "v16": "v15"}.get(writer_version, writer_version)
+                                  "v13": "v9", "v14": "v9", "v16": "v15", "v17": "v15"}.get(writer_version, writer_version)
                 panel_schema = {"v5": PANEL_LAYOUT, "v6": EXACT_LAYOUT, "v7": RESOLVED_LAYOUT, "v8": RESOLVED_LAYOUT,
                                 "v9": BAND_LAYOUT, "v10": TYPED_BAND_LAYOUT, "v11": FITTED_BAND_LAYOUT,
                                  "v12": FITTED_BAND_LAYOUT, "v13": FITTED_BAND_LAYOUT, "v14": FITTED_BAND_LAYOUT}
-                if writer_version in {"v15", "v16"}:
+                if directed_layout:
                     layout_schema = obj(**{key: DIRECTED_LAYOUTS[beat["visual_kind"]] for key, beat in plans.items()})
                 else:
                     layout_schema = LAYOUT if writer_version == "v4" else obj(**dict.fromkeys(plans, panel_schema[writer_version]))
@@ -493,12 +508,12 @@ def produce(args, call, packet, bundle, out, state):
         else:
             save(out / f"native-diagram-evidence-{revision:02d}.json", native_evidence)
         editor_version = ("v1" if writer_version == "v1" else
-                          "v3" if writer_version in {"v11", "v12", "v13", "v14", "v15", "v16"} else "v2")
+                          "v3" if writer_version in {"v11", "v12", "v13", "v14"} or directed_layout else "v2")
         critique_skill = SKILLS.parent / editor_version / "critique.md"
         critique = call(f"story-critique-{revision:02d}", critique_skill,
                         {**author_packet, "draft": draft, "actual_preflight_evidence": native_evidence},
                         CRITIQUE, 1350)
-        layout_only = (writer_version in {"v14", "v15", "v16"} and len(feedback) == 1
+        layout_only = ((writer_version == "v14" or directed_layout) and len(feedback) == 1
                        and feedback[0]["observation"].startswith("native renderer preflight:")
                        and not critique["findings"])
         feedback.extend(critique["findings"])
@@ -534,7 +549,7 @@ def produce(args, call, packet, bundle, out, state):
     save(out / "story.json", story)
     state["storyboard_revisions"] = revision - 1
     required_relationships = index(content["visible_relationships"])
-    if writer_version in {"v12", "v13", "v14", "v15", "v16"}:
+    if writer_version in {"v12", "v13", "v14"} or directed_layout:
         check_schema = obj(requirements=seq(obj(id=ID, question=TEXT, fact_ids=IDS,
                    visual_relationship_ids=seq(choices(*required_relationships))), 1, 12))
         checks = call("derive-review", SKILLS.parent / "v12/derive.md", packet, check_schema, 1400)
