@@ -551,8 +551,35 @@ def verify_delivered_brief_gap(call, out, request, content, verdict, delivered):
 def brief_intake(call, packet, out, state, ledger=None):
     request, content = packet["request"], packet["content"]
     intake_version = os.getenv("RESEARCHED_INTAKE_SKILL", "v1")
-    if intake_version not in {"v1", "v2", "v3", "v4", "v5", "v6", "v7"}:
+    if intake_version not in {"v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"}:
         raise ValueError("unknown intake skill version")
+    if intake_version == "v8":
+        from briefgen.semantic import field_text, prompt_passage
+
+        content = packet["content"]
+        finding = CRITIQUE["properties"]["findings"]["items"]
+        fact_audit = {"oneOf": [
+            obj(source_witness=TEXT),
+            obj(material_error=finding),
+        ]}
+        schema = obj(requested_answer=TEXT, reasoning_witnesses=seq(obj(path=TEXT, quote=TEXT), 0, 5),
+                     fact_audit=obj(**{row["id"]: fact_audit for row in content["facts"]}),
+                     other_material_errors=seq(finding, 0, 3))
+        review_packet = {**packet, "evidence": [prompt_passage(row) for row in packet["evidence"]]}
+        result = call("story-intake-v8", SKILLS.parent / "v8/semantic-intake.md", review_packet, schema, 1800)
+        findings = [audit["material_error"] for audit in result["fact_audit"].values() if "material_error" in audit]
+        findings.extend(result["other_material_errors"])
+        state["answer_from_brief"] = result["requested_answer"]
+        state["fact_audit"] = result["fact_audit"]
+        if findings:
+            state["findings"] = findings
+            raise Stop("brief_repair_required", "storyteller identified a specific objection")
+        witnesses = result["reasoning_witnesses"]
+        if not witnesses or any(
+                not row["quote"].strip() or row["quote"] not in field_text(content, row["path"]) for row in witnesses):
+            raise Stop("infrastructure_error", "accepted intake did not bind its reasoning to exact brief text")
+        state["reasoning_witnesses"] = witnesses
+        return intake_version
     if intake_version == "v7":
         findings = CRITIQUE["properties"]["findings"]["items"]
         schema = {"oneOf": [

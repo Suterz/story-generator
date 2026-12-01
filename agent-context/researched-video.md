@@ -1,5 +1,13 @@
 # Researched video staging
 
+## 2026-12-01 — Audit claims individually at intake
+
+v7 accepted the reversed wind-direction control despite the false fact
+and its contradictory source. The staged v8 response requires a
+source check for every fact and literal witnesses for the reasoning in
+an accepted brief. Re-run the same negative and the matched calendar
+controls before treating a v8 receipt as qualification evidence.
+
 ## 2026-12-01 — One outcome per independent intake
 
 On the intact calendar control, v6 marked the correct answer accept and
