@@ -1,5 +1,12 @@
 # Researched video staging
 
+## 2026-12-01 — One outcome per independent intake
+
+On the intact calendar control, v6 marked the correct answer accept and
+then returned optional requests to repeat its reasoning. v7 tests a
+single accept-or-return record; the model can cite reasoning across
+fields, and a return must locate a material defect.
+
 ## 2026-12-01 — Independently review exact semantic web briefs
 
 The staged `brief-intake` command uses Mistral, sees full source spans

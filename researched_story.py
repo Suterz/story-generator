@@ -551,8 +551,21 @@ def verify_delivered_brief_gap(call, out, request, content, verdict, delivered):
 def brief_intake(call, packet, out, state, ledger=None):
     request, content = packet["request"], packet["content"]
     intake_version = os.getenv("RESEARCHED_INTAKE_SKILL", "v1")
-    if intake_version not in {"v1", "v2", "v3", "v4", "v5", "v6"}:
+    if intake_version not in {"v1", "v2", "v3", "v4", "v5", "v6", "v7"}:
         raise ValueError("unknown intake skill version")
+    if intake_version == "v7":
+        findings = CRITIQUE["properties"]["findings"]["items"]
+        schema = {"oneOf": [
+            obj(answer=TEXT, decision=choices("accept"), locations=seq(TEXT, 1, 8)),
+            obj(answer=TEXT, decision=choices("return"), findings=seq(findings, 1, 3)),
+        ]}
+        result = call("story-intake-v7", SKILLS.parent / "v7/semantic-intake.md", packet, schema, 1500)
+        state["answer_from_brief"] = result["answer"]
+        if result["decision"] == "return":
+            state["findings"] = result["findings"]
+            raise Stop("brief_repair_required", "storyteller identified a specific objection")
+        state["reasoning_locations"] = result["locations"]
+        return intake_version
     if intake_version == "v6":
         schema = obj(decision=choices("accept", "return"), answer=TEXT,
                      locations=seq(TEXT, 0, 8), findings=CRITIQUE["properties"]["findings"])
