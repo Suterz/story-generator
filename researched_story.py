@@ -449,9 +449,13 @@ def project(args, request, content, draft, evidence=None):
 
 def evidence_packet(bundle):
     request, pack, brief = (bundle[name] for name in ("request", "evidence", "brief"))
-    check_brief(request, pack, brief)
+    semantic = bundle.get("workflow") == "semantic-web-v1"
+    check_brief(request, pack, brief, **({"mechanical_only": True} if semantic else {}))
     if digest(bundle["assignment"]) != pack["assignment_sha256"]:
         raise ValueError("evidence pack does not bind to the approved assignment")
+    if semantic:
+        return {"request": request, "content": brief["content"], "evidence": pack["passages"],
+                "sources": pack["sources"], "requirements": bundle["assignment"]["requirements"]}
     return {"request": request, "content": brief["content"], "evidence": [
         {"id": row["id"], "quote": row["quote"], "scope": row["requirements"]}
         for row in pack["passages"] if any(row["id"] in f["evidence_ids"] for f in brief["content"]["facts"])
@@ -547,8 +551,20 @@ def verify_delivered_brief_gap(call, out, request, content, verdict, delivered):
 def brief_intake(call, packet, out, state, ledger=None):
     request, content = packet["request"], packet["content"]
     intake_version = os.getenv("RESEARCHED_INTAKE_SKILL", "v1")
-    if intake_version not in {"v1", "v2", "v3", "v4", "v5"}:
+    if intake_version not in {"v1", "v2", "v3", "v4", "v5", "v6"}:
         raise ValueError("unknown intake skill version")
+    if intake_version == "v6":
+        schema = obj(decision=choices("accept", "return"), answer=TEXT,
+                     locations=seq(TEXT, 0, 8), findings=CRITIQUE["properties"]["findings"])
+        result = call("story-intake-v6", SKILLS.parent / "v6/semantic-intake.md", packet, schema, 1500)
+        if (result["decision"] == "accept") != (not result["findings"]):
+            raise Stop("infrastructure_error", "intake verdict contradicts its findings")
+        if result["findings"]:
+            state["findings"] = result["findings"]
+            raise Stop("brief_repair_required", "storyteller identified a specific objection")
+        state["answer_from_brief"] = result["answer"]
+        state["reasoning_locations"] = result["locations"]
+        return intake_version
     independent_review = "v3" if intake_version in {"v4", "v5"} else intake_version
     accepted = call("story-intake", SKILLS.parent / independent_review / "intake.md", packet, CRITIQUE, 1300)
     if intake_version in {"v4", "v5"} and not accepted["findings"]:
@@ -582,13 +598,19 @@ def inspect_brief(args):
     try:
         verify_snapshots(bundle["evidence"], args.input.parent / "retrieval")
         packet = evidence_packet(bundle)
+        reconsideration = args.input.parent / "reconsideration.json"
+        if reconsideration.is_file():
+            dispute = read(reconsideration)
+            if dispute["bundle_sha256"] != state["bundle_sha256"]:
+                raise ValueError("reconsideration does not bind to the candidate")
+            packet["reconsideration"] = dispute
         model = args.models / read(ROOT / "models.json")[args.model]["file"]
         intake_version = brief_intake(Calls(args.out, args.runtime, model, args.lease), packet, args.out, state)
         state.update(status="accepted", intake_skill=intake_version)
     except Stop as error:
         state.update(status=error.status, reason=error.reason)
     except (ValueError, KeyError, OSError, RuntimeError) as error:
-        state.update(status="withheld", reason=str(error))
+        state.update(status="infrastructure_error", reason=str(error))
     save(args.out / "intake-outcome.json", state)
     print(json.dumps(state, ensure_ascii=False))
 

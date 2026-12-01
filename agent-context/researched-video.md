@@ -1,5 +1,12 @@
 # Researched video staging
 
+## 2026-12-01 — Independently review exact semantic web briefs
+
+The staged `brief-intake` command uses Mistral, sees full source spans
+and derivations for semantic web briefs, and checks the exact bundle
+hash when a brief owner disputes an objection. It does not render or
+rewrite a brief. The staged launcher owns returning a rejection.
+
 ## 2026-11-30 — Wrap complete ruled-card sentences for portrait rendering
 
 Anchoring the full caller question exposed a native one-line width limit. Wrap the same complete sentence into closely grouped support lines, keeping the pronunciation, middle cards and result cue fixed. The exact previously rejected layout passed native composition with this projection.
