@@ -1,5 +1,14 @@
 # Researched video staging
 
+## 2026-12-01 — Separate evidence fidelity from teaching sufficiency
+
+The v8 rejection of the intact calendar brief requested repeated facts
+in the conclusion. The matched split probe checked each fact against
+its own citations, reconstructed the topic answer without external
+evidence, and checked that answer for completeness. It accepted the
+sound reasoning, detected the missing condition, and marked reversed
+wind direction contradicted. v9 exercises those packets in real intake.
+
 ## 2026-12-01 — Audit claims individually at intake
 
 v7 accepted the reversed wind-direction control despite the false fact

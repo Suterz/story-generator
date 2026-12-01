@@ -15,7 +15,7 @@ from urllib.error import URLError
 import briefgen
 from briefgen.contracts import (CRITIQUE, ID, IDS, REQUEST, TEXT, check_brief, choices,
                                 digest, index, obj, read, request_input, save, seq, validate, verify_snapshots)
-from briefgen.runtime import Calls, sha
+from briefgen.runtime import Calls, model_server, sha
 
 SKILLS = Path(__file__).resolve().parent / "skills/researched-writer/v1"
 POINT = {"type": "array", "items": {"type": "number", "minimum": .04, "maximum": .96},
@@ -548,11 +548,60 @@ def verify_delivered_brief_gap(call, out, request, content, verdict, delivered):
     return findings
 
 
+def split_brief_intake(call, packet, state):
+    content, request = packet["content"], packet["request"]
+    origins = {row["id"]: row["quote"] for row in packet["evidence"]}
+    origins.update({row["id"]: row["text"] for row in request["material"]
+                    if row["status"] in {"approved", "hypothetical"}})
+    origins.update({row["id"]: row for row in content["derivations"]})
+    checks = {row["id"]: {"proposition": row["proposition"], "scope": row["scope"], "cites": row["evidence_ids"]}
+              for row in content["facts"]}
+    citations = sorted({key for row in checks.values() for key in row["cites"]})
+    dispute = {"reconsideration": packet["reconsideration"]} if "reconsideration" in packet else {}
+    skills = SKILLS.parent / "v9"
+    status = obj(status=choices("supported", "contradicted", "unsupported"), basis=TEXT)
+    facts = call("story-facts-v9", skills / "check-facts.md",
+                 {"facts": checks, "cited_evidence": {key: origins[key] for key in citations}, **dispute},
+                 obj(**{key: status for key in checks}), 800)
+    teaching = {
+        "premises": [row["proposition"] for row in content["facts"]],
+        "introduction": content["introduction"]["explanation"],
+        "explanation": [row["explanation"] for row in content["steps"]],
+        "conclusion": content["conclusion"]["explanation"],
+        "example": content["example"],
+        "transfer": content["transfer"],
+    }
+    lesson = call("story-teaching-v9", skills / "check-teaching.md",
+                  {"question": request["question"], "brief": teaching, **dispute},
+                  obj(answer=TEXT, gap={"type": ["string", "null"]}), 550)
+    completeness = call("story-answer-v9", skills / "check-answer.md",
+                        {"question": request["question"], "answer": lesson["answer"]},
+                        obj(status=choices("complete", "incomplete"), reason=TEXT), 260)
+    state.update(answer_from_brief=lesson["answer"], fact_audit=facts, completeness=completeness)
+    findings = [
+        {"kind": "fidelity" if judgment["status"] == "contradicted" else "missing_evidence",
+         "location": f"/facts/{index}/proposition", "observation": judgment["basis"],
+         "correction": judgment["basis"], "evidence_ids": checks[fact_id]["cites"]}
+        for index, fact_id in enumerate(checks)
+        if (judgment := facts[fact_id])["status"] != "supported"
+    ]
+    if completeness["status"] == "incomplete" or lesson["gap"]:
+        reason = lesson["gap"] or completeness["reason"]
+        findings.append({"kind": "missing_step", "location": "brief answer and reasoning", "observation": reason,
+                         "correction": reason, "evidence_ids": []})
+    if findings:
+        state["findings"] = findings
+        raise Stop("brief_repair_required", "storyteller identified a specific objection")
+    return "v9"
+
+
 def brief_intake(call, packet, out, state, ledger=None):
     request, content = packet["request"], packet["content"]
     intake_version = os.getenv("RESEARCHED_INTAKE_SKILL", "v1")
-    if intake_version not in {"v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"}:
+    if intake_version not in {"v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9"}:
         raise ValueError("unknown intake skill version")
+    if intake_version == "v9":
+        return split_brief_intake(call, packet, state)
     if intake_version == "v8":
         from briefgen.semantic import field_text, prompt_passage
 
@@ -645,7 +694,13 @@ def inspect_brief(args):
                 raise ValueError("reconsideration does not bind to the candidate")
             packet["reconsideration"] = dispute
         model = args.models / read(ROOT / "models.json")[args.model]["file"]
-        intake_version = brief_intake(Calls(args.out, args.runtime, model, args.lease), packet, args.out, state)
+        call = Calls(args.out, args.runtime, model, args.lease)
+        if os.getenv("RESEARCHED_INTAKE_SKILL") == "v9":
+            with model_server(args.runtime, model, args.lease, args.out / "model.log") as endpoint:
+                call.endpoint = endpoint
+                intake_version = brief_intake(call, packet, args.out, state)
+        else:
+            intake_version = brief_intake(call, packet, args.out, state)
         state.update(status="accepted", intake_skill=intake_version)
     except Stop as error:
         state.update(status=error.status, reason=error.reason)
