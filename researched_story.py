@@ -544,10 +544,7 @@ def verify_delivered_brief_gap(call, out, request, content, verdict, delivered):
     return findings
 
 
-def produce(args, call, packet, bundle, out, state, ledger=None):
-    from review_daily import inspect_media, visual_windows
-    from storygen import render
-
+def brief_intake(call, packet, out, state, ledger=None):
     request, content = packet["request"], packet["content"]
     intake_version = os.getenv("RESEARCHED_INTAKE_SKILL", "v1")
     if intake_version not in {"v1", "v2", "v3", "v4", "v5"}:
@@ -574,6 +571,34 @@ def produce(args, call, packet, bundle, out, state, ledger=None):
         if any(f["kind"] == "capability" for f in findings):
             raise Stop("capability_unsupported", "An essential visual relationship is unsupported.")
         raise Stop("brief_repair_required", "Independent intake found a substantive gap.")
+    return intake_version
+
+
+def inspect_brief(args):
+    from storygen import ROOT
+
+    bundle = read(args.input)
+    state = {"bundle_sha256": digest(bundle)}
+    try:
+        verify_snapshots(bundle["evidence"], args.input.parent / "retrieval")
+        packet = evidence_packet(bundle)
+        model = args.models / read(ROOT / "models.json")[args.model]["file"]
+        intake_version = brief_intake(Calls(args.out, args.runtime, model, args.lease), packet, args.out, state)
+        state.update(status="accepted", intake_skill=intake_version)
+    except Stop as error:
+        state.update(status=error.status, reason=error.reason)
+    except (ValueError, KeyError, OSError, RuntimeError) as error:
+        state.update(status="withheld", reason=str(error))
+    save(args.out / "intake-outcome.json", state)
+    print(json.dumps(state, ensure_ascii=False))
+
+
+def produce(args, call, packet, bundle, out, state, ledger=None):
+    from review_daily import inspect_media, visual_windows
+    from storygen import render
+
+    intake_version = brief_intake(call, packet, out, state, ledger)
+    request, content = packet["request"], packet["content"]
     if not os.getenv("STORYGEN_VALIDATOR_PYTHON"):
         raise Stop("withheld", "Native renderer preflight is unavailable.")
     if request["delivery"]["language"].casefold() not in {"english", "en"} or request["delivery"]["account"] != "portrait-education":

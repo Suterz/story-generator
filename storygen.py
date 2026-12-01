@@ -864,7 +864,7 @@ def render(args, story):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("command", choices=("normalize", "write", "render", "run"))
+    p.add_argument("command", choices=("normalize", "write", "render", "run", "brief-intake"))
     p.add_argument("input", type=Path)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--video-url", default="http://127.0.0.1:8893")
@@ -916,6 +916,11 @@ def main():
     with (args.out / ".run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
+            if args.command == "brief-intake":
+                from researched_story import inspect_brief
+
+                inspect_brief(args)
+                return
             if (args.command == "run" and args.input.is_file() and not args.raw_text
                     and (args.topic_request or read(args.input).get("schema_version")
                          in {"TopicRequest/1", "BriefBundle/1"})):
