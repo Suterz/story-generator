@@ -571,11 +571,12 @@ def split_brief_intake(call, packet, state):
         "example": content["example"],
         "transfer": content["transfer"],
     }
+    task = {key: request[key] for key in ("question", "objective", "scope", "audience")}
     lesson = call("story-teaching-v9", skills / "check-teaching.md",
-                  {"question": request["question"], "brief": teaching, **dispute},
+                  {**task, "brief": teaching, **dispute},
                   obj(answer=TEXT, gap={"type": ["string", "null"]}), 550)
     completeness = call("story-answer-v9", skills / "check-answer.md",
-                        {"question": request["question"], "answer": lesson["answer"]},
+                        {**task, "answer": lesson["answer"]},
                         obj(status=choices("complete", "incomplete"), reason=TEXT), 260)
     state.update(answer_from_brief=lesson["answer"], fact_audit=facts, completeness=completeness)
     findings = [

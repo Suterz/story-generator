@@ -1,4 +1,5 @@
-Reconstruct the answer to `question` from `brief`. Give the answer in
+Reconstruct the answer to `question` from `brief`, using the caller's
+objective, scope and audience. Give the answer in
 ordinary explanatory sentences. Use only the answer or reasoning actually
 present in this brief: do not use outside knowledge to supply a step.
 Write `gap` as null if that reasoning answers the question. Otherwise

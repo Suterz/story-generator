@@ -1,5 +1,11 @@
 # Researched video staging
 
+## 2026-12-01 — Judge the full original request
+
+The live intake keeps its separate citation and teaching checks. The
+teaching and answer calls now see the caller's objective, scope and
+audience as well as the question, so they can judge the actual request.
+
 ## 2026-12-01 — Separate evidence fidelity from teaching sufficiency
 
 The v8 rejection of the intact calendar brief requested repeated facts
