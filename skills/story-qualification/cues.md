@@ -7,10 +7,10 @@ show both operand pairs before the winner. A worked example must attach its
 numbers to the right entity and case. Do not put a new visual demand in the
 middle of an explanation that has already moved on.
 
-Choose 3 to 10 beats. The first beat starts at the first spoken words and uses
-at most six words. For every later beat, copy a phrase of two to six words
-from the named utterance; it must occur exactly once in that utterance and
-must mark the moment the picture changes. Give each beat one exact description
+Choose 3 to `beat_limit` beats. The first beat starts at the first spoken words
+and uses at most six words. For every later beat, copy a phrase of two to six
+words from the named utterance; it must occur exactly once in that utterance
+and must mark the moment the picture changes. Give each beat one exact description
 of what becomes visible and why it supports the narration. Do not write
 generic instructions such as "show a diagram"; say which objects, labels,
 comparison or relation the viewer must be able to see.
@@ -18,7 +18,7 @@ comparison or relation the viewer must be able to see.
 Attach the approved visible relationship IDs that the beat establishes. Cover
 every approved relationship at least once. Do not invent a relationship or a
 visual claim. If the brief has no approved visible relationships, still author
-the 3 to 10 beats but give every beat an empty relationship_ids list. Choose
+the 3 to `beat_limit` beats but give every beat an empty relationship_ids list. Choose
 the existing visual mode that can establish it: shapes, meters, ray-paths or
 shadow-bands. Keep one visible advance per beat, and do not repeat the same
 description at two beats.

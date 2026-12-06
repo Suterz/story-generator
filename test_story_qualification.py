@@ -140,6 +140,14 @@ class StoryQualificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "every utterance"):
             q.check_prose_review(skipped, self.narration, self.ledger, {
                 "min_seconds": 1, "max_seconds": 300}, 5)
+        partial = q_safe_copy(review)
+        partial["coverage"][1].update(status="partial", quote="")
+        partial["findings"] = [{"kind": "omitted", "location": f"script/{self.script[0]['id']}",
+                                "quote": self.script[0]["text"], "observation": "A step is missing.",
+                                "correction": "Add the missing step.", "fact_ids": []}]
+        checked = q.check_prose_review(partial, self.narration, self.ledger, {
+            "min_seconds": 1, "max_seconds": 300}, 5)
+        self.assertEqual(checked["status"], "reject")
 
     def test_cue_review_checks_every_beat_and_relationship(self):
         checks = [{"beat_id": row["id"], "cue_quote": row["phrase"],

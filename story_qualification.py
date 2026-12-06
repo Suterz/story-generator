@@ -453,6 +453,7 @@ def author_cues(call, out, ledger, narration, duration, revision, repairs):
         "relationships": ledger["content"]["visible_relationships"],
         "script": narration["script"],
         "duration": duration,
+        "beat_limit": cue_limit(duration),
         "required_repairs": repairs,
     }
     cues, used = call_validated(
@@ -592,9 +593,13 @@ def cue_review_packet(ledger, narration, cues, duration):
 
 def brief_text(ledger):
     content = ledger["content"]
-    parts = [content["introduction"]["explanation"], *[row["explanation"] for row in content["steps"]],
-             content["conclusion"]["explanation"]]
+    parts = [row["proposition"] for row in ledger["facts"].values()]
+    parts.extend([content["introduction"]["explanation"],
+                  *[row["explanation"] for row in content["steps"]],
+                  content["conclusion"]["explanation"]])
     parts.extend(row["definition"] for row in content["terms"])
+    parts.extend(row["description"] for row in content.get("visible_relationships", []))
+    parts.extend(f"{row['expression']} = {row['result']}" for row in ledger["derivations"])
     if content["example"]:
         parts.extend(content["example"][key] for key in ("scenario", "assumptions", "result", "limits"))
     if content["transfer"]:
@@ -649,8 +654,11 @@ def check_prose_review(review, narration, ledger, duration, estimate):
     if covered != script.keys():
         raise ValueError("prose review must cover every utterance")
     for row in coverage:
-        if row["status"] in {"covered", "partial"} and not quote_in(row["quote"], " ".join(
+        if row["status"] == "covered" and not quote_in(row["quote"], " ".join(
                 item["text"] for item in narration["script"])):
+            raise ValueError(f"coverage quote is not exact: {row['quote']!r}")
+        if (row["status"] == "partial" and row["quote"].strip()
+                and not quote_in(row["quote"], " ".join(item["text"] for item in narration["script"]))):
             raise ValueError(f"coverage quote is not exact: {row['quote']!r}")
         if row["status"] in {"partial", "missing"}:
             related = [item for item in findings if item["location"].startswith("script/")
