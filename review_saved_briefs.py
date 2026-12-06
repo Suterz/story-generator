@@ -57,8 +57,8 @@ def review_topic(out, call, directory, qualification, topic):
             raise ValueError("review skills differ from the passed gate")
         if label == "first":
             state["first_pass"] = record["decision"]
-        if record["decision"] == "reviewer_error":
-            raise semantic.Stop("reviewer_error", f"Review {label} failed its response contract.")
+        if record["decision"] not in {"accept", "reject"}:
+            raise semantic.Stop(record["decision"], f"Review {label} returned no content verdict.")
         return record["findings"]
 
     candidate = original
@@ -96,6 +96,7 @@ def main():
     parser.add_argument("--lease", type=Path, default=Path.home() / "ai/storyboard-build/v2/gpu.lock")
     args = parser.parse_args()
     manifest = read(args.cases)
+    os.environ["BRIEFGEN_REVIEW_PROFILE"] = read(args.gate / "config.json").get("review_profile", "v8")
     os.environ.setdefault("BRIEFGEN_TANDEM_CONTEXT", "12288")
     os.environ["BRIEFGEN_REPAIR_LIMIT"] = "3"
     os.environ.pop("BRIEFGEN_REPAIR_LEDGER", None)  # One durable ledger per topic.
