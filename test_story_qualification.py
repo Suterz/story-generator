@@ -52,13 +52,31 @@ class StoryQualificationTests(unittest.TestCase):
         ]}
 
     def test_duration_budget_is_derived_from_rate_not_a_fixed_word_cap(self):
-        short = q.duration_budget({"min_seconds": 35, "max_seconds": 75}, 150)
-        long = q.duration_budget({"min_seconds": 30, "max_seconds": 300}, 150)
-        self.assertEqual(short["target_words"], 138)
-        self.assertEqual(short["min_seconds"], 35)
-        self.assertGreater(long["target_words"], short["target_words"] * 2)
-        self.assertLessEqual(long["max_seconds"], 300)
+        benchmark = q.parser().parse_args(["benchmark", "--cases", "cases.json",
+                                           "--root", ".", "--out", "run"])
+        self.assertEqual((benchmark.min_seconds, benchmark.max_seconds), (35, 75))
+        short = q.duration_budget({}, 150, benchmark.min_seconds, benchmark.max_seconds)
+        self.assertEqual(short["words_without_pauses"], [88, 187])
         self.assertFalse(short["clamped"])
+        long = q.duration_budget({}, 120)
+        self.assertEqual((long["min_seconds"], long["max_seconds"]), (30, 300))
+        self.assertEqual(long["words_without_pauses"], [60, 600])
+        self.assertGreater(q.cue_limit(long), q.cue_limit(short))
+
+    def test_duration_check_uses_the_same_path_at_both_endpoints(self):
+        for words, expected_seconds in ((75, 30), (750, 300)):
+            with self.subTest(seconds=expected_seconds):
+                narration = {**self.narration, "script": [
+                    {**row, "text": " ".join(["word"] * (words // 3))}
+                    for row in self.script]}
+                budget = q.duration_budget({}, 150)
+                findings, metrics = q.check_narration(narration, self.ledger, budget)
+                self.assertEqual(findings, [])
+                self.assertEqual(metrics["estimated_seconds"], expected_seconds)
+                if expected_seconds == 300:
+                    narration["script"][0]["pause_after_ms"] = 500
+                    findings, _ = q.check_narration(narration, self.ledger, budget)
+                    self.assertIn("over", findings[0]["observation"])
 
     def test_estimate_counts_words_and_authored_pauses(self):
         seconds, words = q.estimate_duration(self.script, 150)
@@ -75,8 +93,7 @@ class StoryQualificationTests(unittest.TestCase):
             {**self.script[0], "text": "The doorway is 120 centimetres wide. " + self.script[0]["text"]},
             *self.script[1:]]}
         findings, _ = q.check_narration(broken, self.ledger, {
-            "min_seconds": 5, "max_seconds": 300, "speaking_rate_wpm": 150,
-            "target_words": 100})
+            "min_seconds": 5, "max_seconds": 300, "speaking_rate_wpm": 150})
         self.assertTrue(any("120" in row["observation"] for row in findings))
 
     def test_example_numbers_are_allowed_only_with_a_supporting_fact(self):

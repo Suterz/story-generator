@@ -20,8 +20,9 @@ facts, or from the approved example or transfer when a supporting fact is
 cited. Flag invented or misattributed numbers, reversed comparisons and
 incorrect percentages.
 
-Return one claim entry for every utterance, including transitions with no
-factual content. Use `script/<utterance_id>` as the location of every
+Cover every utterance, including transitions with no factual content. Use
+separate rows for independent claims, with short, exact quotes and concise
+bases. Use `script/<utterance_id>` as the location of every
 finding. Findings must quote the offending words exactly. If there are no
 findings, return an empty findings list and mark all claims supported. Return
 JSON only.
@@ -29,5 +30,5 @@ JSON only.
 If the packet contains `contract_corrections`, the previous response failed a
 deterministic check. Return the complete audit again, fixing every listed
 item: copy each claim quote as an exact contiguous substring of its utterance,
-cover every utterance exactly once, and never name a fact outside that
+cover every utterance, and never name a fact outside that
 utterance's `fact_ids`.

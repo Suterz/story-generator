@@ -1,5 +1,14 @@
 # Researched video staging
 
+## 2026-12-06 — Estimate duration from the requested window and speaking rate
+
+A midpoint target encouraged padding simple stories and compressing dense
+ones. The renderer-free author and repair calls now choose length from the
+topic, audience, objective and requested window. Offline checks at 150 wpm
+accept the 30- and 300-second estimates and reject a pause pushing the latter
+over budget. The benchmark CLI enforces 35–75 seconds. Live duration
+qualification remains pending the brief-reviewer gate.
+
 ## 2026-12-01 — Separate evidence fidelity from teaching sufficiency
 
 The v8 rejection of the intact calendar brief requested repeated facts

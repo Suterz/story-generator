@@ -27,12 +27,13 @@ the renderer-coupled `produce()` path.
 
 ## Duration
 
-The budget is derived per request from the declared speaking rate (default
-150 words per minute). The frozen 30-topic benchmark keeps its 35–75 second
-window. Production requests may declare 30 seconds to 5 minutes; the budget
-scales the word target and the allowed cue count rather than switching to a
-different pipeline. Actual spoken duration is validated later, when audio
-exists.
+The estimate uses the declared speaking rate (default 150 words per minute)
+and authored pauses. Production requests may declare a window within 30–300
+seconds using `delivery.min_seconds` and `delivery.max_seconds` or the CLI
+overrides. The author chooses a length within the window that serves the
+topic, audience and objective. The word range is guidance, and the cue limit
+scales with the window. The frozen benchmark always uses 35–75 seconds.
+Actual spoken duration is validated later, when audio exists.
 
 ## Visual signature
 

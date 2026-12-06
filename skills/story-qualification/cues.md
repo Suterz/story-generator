@@ -7,6 +7,11 @@ show both operand pairs before the winner. A worked example must attach its
 numbers to the right entity and case. Do not put a new visual demand in the
 middle of an explanation that has already moved on.
 
+Use the script's estimated duration and the pace of its reasoning to decide
+how many changes the viewer needs. `beat_limit` is a ceiling. If given
+`previous_cues`, address `required_repairs` and preserve the beats that
+already work. Return the complete revised plan.
+
 Choose 3 to `beat_limit` beats. The first beat starts at the first spoken words
 and uses at most six words. For every later beat, copy a phrase of two to six
 words from the named utterance; it must occur exactly once in that utterance

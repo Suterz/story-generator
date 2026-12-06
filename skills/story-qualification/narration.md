@@ -2,6 +2,8 @@
 
 Write original spoken narration for the named audience. Do not recite the
 brief's prose; express the same reasoning in your own clear words.
+When given `previous_narration`, address `required_repairs` and retain the
+parts that already work. Return the complete revised narration.
 
 Open with the question or puzzle the audience should be able to answer. Then
 follow the brief's teaching order: introduction, each step in dependency
@@ -19,13 +21,13 @@ Numbers: use only numbers that occur in the cited facts, or in the approved
 example or transfer when one of its supporting facts is cited. Any arithmetic
 you state must be exact.
 
-Duration: the packet gives a declared speaking rate and a duration window.
-Target about `target_words` words. The estimated spoken duration, including
-your authored pauses, must stay between `min_seconds` and `max_seconds`. Do
-not pad with restatements, filler or rhetorical questions. Do not compress by
-dropping a premise, a comparison operand or a conclusion. Prefer one clear
-explanation over extra detail. A longer window allows more explanation, not
-repetition.
+Choose a length within `min_seconds` and `max_seconds` based on the topic's
+complexity, the audience and the educational objective. `words_without_pauses`
+is an estimate of the permitted range at the declared speaking rate, not a
+target. Account for natural pauses. Do not pad with restatements, filler or
+longer pauses. Do not compress by dropping a premise, a comparison operand or
+a conclusion. In a longer explanation, use the extra time to make necessary
+reasoning, assumptions or examples clearer. Apply the same rules on repair.
 
 Write 3 to 13 utterances. Each utterance is one to four spoken sentences. Use
 lowercase IDs u1, u2, ... in order. Set pause_after_ms only where a pause helps

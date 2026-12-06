@@ -42,6 +42,7 @@ SKILLS = ROOT / "skills/story-qualification"
 WRITER_SKILLS = ROOT / "skills/researched-writer"
 SIGNATURES = read(ROOT / "signatures.json")
 MAX_REPAIRS = 3
+BENCHMARK_WINDOW = (35, 75)
 PAUSE = {"type": "integer", "minimum": 0, "maximum": 2000}
 SOFT_TEXT = {"type": "string", "maxLength": 3000}
 VISUAL_KINDS = ("shapes", "meters", "ray-paths", "shadow-bands")
@@ -147,14 +148,11 @@ def duration_budget(delivery, rate, minimum=None, maximum=None):
     max_seconds = min(300, requested_max)
     if min_seconds >= max_seconds:
         raise ValueError("duration window must have min_seconds < max_seconds within 30..300")
-    target_seconds = (min_seconds + max_seconds) / 2
     return {
         "min_seconds": min_seconds,
         "max_seconds": max_seconds,
-        "target_seconds": round(target_seconds, 1),
-        "target_words": max(12, round(target_seconds * rate / 60)),
-        "floor_words": max(12, round(min_seconds * rate / 60 * .85)),
-        "ceiling_words": round(max_seconds * rate / 60),
+        "words_without_pauses": [math.ceil(min_seconds * rate / 60),
+                                 math.floor(max_seconds * rate / 60)],
         "speaking_rate_wpm": rate,
         "requested_min_seconds": requested_min,
         "requested_max_seconds": requested_max,
@@ -427,19 +425,27 @@ def check_narration(narration, ledger, duration):
     estimate, words = estimate_duration(narration["script"], duration["speaking_rate_wpm"])
     if not duration["min_seconds"] <= estimate <= duration["max_seconds"]:
         direction = "under" if estimate < duration["min_seconds"] else "over"
-        target = duration["target_words"]
+        correction = (
+            "Develop a necessary step, comparison or example already in the brief. "
+            "Keep pauses natural; do not pad with repetition or filler."
+            if direction == "under" else
+            "Remove repetition and streamline wording. Keep each necessary premise, "
+            "qualification and conclusion."
+        )
         findings.append(finding(
             "unclear", "script", narration["script"][0]["text"],
             f"The estimated duration is {estimate:.1f}s, {direction} the "
             f"{duration['min_seconds']}..{duration['max_seconds']}s window at "
             f"{duration['speaking_rate_wpm']} words/minute ({words} words).",
-            f"Rewrite to about {target} spoken words, preserving every premise and conclusion.",
+            correction,
             owner="narration", source="python"))
     return findings, {"estimated_seconds": estimate, "words": words, "cited_facts": sorted(cited)}
 
 
-def author_narration(call, out, ledger, state, duration, revision, repairs):
+def author_narration(call, out, ledger, state, duration, revision, repairs, previous=None):
     packet = narration_packet(ledger, state, duration, repairs)
+    if repairs:
+        packet["previous_narration"] = previous
     narration, used = call_validated(
         call, f"author-narration-{revision:02d}", SKILLS / "narration.md", packet,
         bound_narration_schema(ledger["facts"].keys()), 4200, out)
@@ -447,18 +453,22 @@ def author_narration(call, out, ledger, state, duration, revision, repairs):
     return narration, used
 
 
-def author_cues(call, out, ledger, narration, duration, revision, repairs):
+def author_cues(call, out, ledger, narration, duration, revision, repairs, previous=None):
+    estimate, words = estimate_duration(narration["script"], duration["speaking_rate_wpm"])
     packet = {
         "request": ledger["request"],
         "relationships": ledger["content"]["visible_relationships"],
         "script": narration["script"],
-        "duration": duration,
+        "duration": {**duration, "estimated_seconds": estimate, "words": words},
         "beat_limit": cue_limit(duration),
         "required_repairs": repairs,
     }
+    if repairs and previous is not None:
+        packet["previous_cues"] = previous
+    limit = packet["beat_limit"]
     cues, used = call_validated(
         call, f"author-cues-{revision:02d}", SKILLS / "cues.md", packet,
-        bound_cues_schema(ledger["relationships"].keys(), cue_limit(duration)), 3000, out)
+        bound_cues_schema(ledger["relationships"].keys(), limit), max(3000, 210 * limit), out)
     save(out / f"cues-{revision:02d}.json", cues)
     return cues, used
 
@@ -848,8 +858,10 @@ def run_topic(call, args, directory, out, topic):
         pending_narration, pending_cues = [], []
         last = None
         for attempt in range(1, args.repair_rounds + 2):
-            narration, narration_call = author_narration(
-                call, out, ledger, state, duration, attempt, pending_narration)
+            if narration is None or pending_narration:
+                narration, narration_call = author_narration(
+                    call, out, ledger, state, duration, attempt, pending_narration, narration)
+                cues = None
             narration_findings, metrics = check_narration(narration, ledger, duration)
             if narration_findings:
                 last = narration_findings
@@ -862,7 +874,9 @@ def run_topic(call, args, directory, out, topic):
                     continue
                 raise Stop("withheld", "narration failed deterministic checks after the repair budget",
                            findings=narration_findings, diagnosis="narration")
-            cues, cues_call = author_cues(call, out, ledger, narration, duration, attempt, pending_cues)
+            if cues is None or pending_cues:
+                cues, cues_call = author_cues(
+                    call, out, ledger, narration, duration, attempt, pending_cues, cues)
             cue_findings, cue_metrics = check_cues(cues, narration, ledger, duration)
             if cue_findings:
                 last = cue_findings
@@ -876,18 +890,20 @@ def run_topic(call, args, directory, out, topic):
                 raise Stop("withheld", "cues failed deterministic checks after the repair budget",
                            findings=cue_findings, diagnosis="cues")
             estimate, words = estimate_duration(narration["script"], rate)
+            narration_review_tokens = max(3200, 2600 + 2 * words)
             fact_review, fact_call = review_call(
                 call, out, f"review-facts-{attempt:02d}", SKILLS / "review-facts.md",
-                fact_review_packet(ledger, narration), FACT_REVIEW, 3000,
+                fact_review_packet(ledger, narration), FACT_REVIEW, narration_review_tokens,
                 lambda value: check_fact_review(value, narration, ledger))
             prose_review, prose_call = review_call(
                 call, out, f"review-prose-{attempt:02d}", SKILLS / "review-prose.md",
                 prose_review_packet(ledger, narration, state, duration, estimate, words),
-                PROSE_REVIEW, 3200,
+                PROSE_REVIEW, narration_review_tokens,
                 lambda value: check_prose_review(value, narration, ledger, duration, estimate))
             cue_review, cue_review_call = review_call(
                 call, out, f"review-cues-{attempt:02d}", SKILLS / "review-cues.md",
-                cue_review_packet(ledger, narration, cues, duration), CUE_REVIEW, 2600,
+                cue_review_packet(ledger, narration, cues, duration), CUE_REVIEW,
+                max(2600, 200 * len(cues["beats"])),
                 lambda value: check_cue_review(value, narration, cues, ledger))
             combined = [
                 *[dict(row, owner="narration", source="facts") for row in fact_review["findings"]],
@@ -1121,6 +1137,7 @@ def audit_command(args):
     os.environ.setdefault("BRIEFGEN_TANDEM_CONTEXT", "12288")
     args.out.mkdir(parents=True, exist_ok=True)
     summary = read(args.run / "summary.json") if (args.run / "summary.json").exists() else {}
+    configuration = read(args.run / "run-configuration.json")
     results = {}
     with Calls.for_tandem(args.out, args.tandem_root, args.lease).tandem(args.tandem_root) as call:
         for topic in sorted(summary):
@@ -1141,14 +1158,13 @@ def audit_command(args):
                 continue
             directory = args.root / summary[topic]["path"]
             ledger = build_ledger(bundle, directory)
-            duration = story.get("duration") or {}
-            if not {"speaking_rate_wpm", "min_seconds", "max_seconds"} <= duration.keys():
-                duration = duration_budget(bundle["request"]["delivery"], args.speaking_rate)
+            duration = duration_budget(bundle["request"]["delivery"], configuration["speaking_rate_wpm"],
+                                       configuration["min_seconds"], configuration["max_seconds"])
             deterministic, metrics = audit_checks(story, ledger, duration)
             packet = {
                 "request": bundle["request"], "brief": bundle["brief"]["content"],
                 "story": {"title": story["title"], "script": story["script"],
-                          "beats": story["beats"], "duration": duration},
+                          "beats": story["beats"], "duration": {**duration, **metrics["narration"]}},
             }
             try:
                 audit_topic_out = args.out / topic
@@ -1214,7 +1230,8 @@ def parser():
     benchmark.add_argument("--out", type=Path, required=True)
     benchmark.add_argument("--only", default="")
     common(benchmark)
-    benchmark.set_defaults(function=benchmark_command)
+    benchmark.set_defaults(function=benchmark_command,
+                           min_seconds=BENCHMARK_WINDOW[0], max_seconds=BENCHMARK_WINDOW[1])
 
     audit = sub.add_parser("audit")
     audit.add_argument("--run", type=Path, required=True)
@@ -1227,6 +1244,8 @@ def parser():
 
 def main():
     args = parser().parse_args()
+    if args.command == "benchmark" and (args.min_seconds, args.max_seconds) != BENCHMARK_WINDOW:
+        raise SystemExit("the frozen benchmark requires a 35–75-second window")
     if getattr(args, "repair_rounds", 0) < 0 or getattr(args, "repair_rounds", 0) > MAX_REPAIRS:
         raise SystemExit(f"repair rounds must be 0..{MAX_REPAIRS}")
     args.function(args)
