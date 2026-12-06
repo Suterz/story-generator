@@ -342,8 +342,8 @@ def intake(call, out, ledger, state):
         findings.append(finding("missing_step", "brief", complete["reason"],
                                 complete["reason"], "Supply the missing answer in the brief."))
     if findings:
-        raise Stop("brief_repair_required", "story intake could not recover the brief's answer",
-                   findings=findings, diagnosis="intake")
+        raise Stop("reviewer_error", "story intake could not recover the brief's answer",
+                   findings=findings, diagnosis="intake-reviewer")
 
 
 def bound_narration_schema(fact_ids):
@@ -667,6 +667,8 @@ def check_prose_review(review, narration, ledger, duration, estimate):
                                                    for item in findings):
             raise ValueError(f"prose claim {claim['location']} needs a finding")
     for row in findings:
+        if set(row["fact_ids"]) - ledger["facts"].keys():
+            raise ValueError("prose finding cites an undefined fact")
         if row["location"].startswith("script/"):
             uid = row["location"].split("/", 1)[1]
             if uid not in script or not quote_in(row["quote"], script[uid]["text"]):
@@ -719,6 +721,8 @@ def check_cue_review(review, cues, narration, ledger):
                 item["location"] == f"relationships/{row['relationship_id']}" for item in findings):
             raise ValueError(f"relationship {row['relationship_id']} needs a finding")
     for row in findings:
+        if set(row["fact_ids"]) - ledger["facts"].keys():
+            raise ValueError("cue finding cites an undefined fact")
         if row["location"].startswith("beats/"):
             bid = row["location"].split("/", 1)[1]
             if bid not in beats or not (quote_in(row["quote"], beats[bid]["description"])
@@ -754,9 +758,16 @@ def review_call(call, out, name, skill, packet, schema, tokens, checker):
 
 def verify_brief_gaps(call, out, ledger, findings, revision):
     steps = [{"id": row["id"], "explanation": row["explanation"]} for row in ledger["sections"]]
+    if ledger["example"]:
+        steps.extend({"id": f"example/{key}", "explanation": ledger["example"].get(key, "")}
+                     for key in ("scenario", "assumptions", "result", "limits"))
+    if ledger["transfer"]:
+        steps.extend({"id": f"transfer/{key}", "explanation": ledger["transfer"].get(key, "")}
+                     for key in ("question", "answer", "reasoning"))
+    steps = [row for row in steps if row["explanation"].strip()]
     packet = {"question": ledger["request"]["question"], "objective": ledger["request"]["objective"],
               "steps": steps, "observations": [row["observation"] for row in findings]}
-    section_choices = choices("", *ledger["section_ids"])
+    section_choices = choices("", *[row["id"] for row in steps])
     schema = obj(decisions=seq(obj(index={"type": "integer", "minimum": 1, "maximum": len(findings)},
                                     status=choices("present", "absent", "uncertain"),
                                     section_id=section_choices, quote=TEXT), len(findings), len(findings)))
@@ -775,8 +786,8 @@ def verify_brief_gaps(call, out, ledger, findings, revision):
             item["owner"] = "narration"
     save(out / f"verify-brief-gap-{revision:02d}.json", {"decision": decision, "findings": findings})
     if absent:
-        raise Stop("brief_repair_required", "story review confirmed a missing explanation in the brief",
-                   findings=absent, diagnosis="intake")
+        raise Stop("reviewer_error", "story review confirmed a missing explanation in the brief",
+                   findings=absent, diagnosis="intake-reviewer")
 
 
 def route(findings, call, out, ledger, revision):
@@ -822,8 +833,8 @@ def run_topic(call, args, directory, out, topic):
     estimate = words = None
     try:
         if ledger["findings"]:
-            raise Stop("brief_repair_required", "the brief ledger has a deterministic defect",
-                       findings=ledger["findings"], diagnosis="intake")
+            raise Stop("reviewer_error", "the accepted brief has a deterministic ledger defect",
+                       findings=ledger["findings"], diagnosis="intake-reviewer")
         intake(call, out, ledger, state)
         state["intake_sha256"] = digest(state["intake"])
         pending_narration, pending_cues = [], []
@@ -912,6 +923,8 @@ def run_topic(call, args, directory, out, topic):
                     "terms": ledger["terms"],
                     "example": ledger["example"],
                     "transfer": ledger["transfer"],
+                    "derivations": ledger["derivations"],
+                    "calculations": ledger["calculations"],
                     "visible_relationships": ledger["content"]["visible_relationships"],
                 }
                 final = {

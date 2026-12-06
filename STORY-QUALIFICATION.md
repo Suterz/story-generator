@@ -1,0 +1,88 @@
+# Story qualification (renderer-free)
+
+This stage turns an accepted brief into a reviewable spoken story and visible
+beat plan. It stops before images, narration audio and video. It does not use
+the renderer-coupled `produce()` path.
+
+## Pipeline
+
+1. **Intake** binds the brief's fact/citation ledger, verifies the retrieval
+   snapshots and reconstructs the brief's answer with the v9
+   `check-teaching` and `check-answer` calls.
+2. **Narration** is authored in its own DeepSeek call. It must preserve the
+   brief's reasoning and scope, cite only the facts it uses, and fit the
+   declared duration window.
+3. **Cues** are authored in a separate call from the approved visible
+   relationships and the finished script.
+4. **Independent reviews** audit facts/citations, prose/reasoning and cues in
+   three separate calls. Python enforces exact quotations, citation subsets,
+   sentence/beat/relationship coverage, valid responses, arithmetic, and
+   duration.
+5. Findings are routed to narration, cues or the brief. The brief route first
+   checks whether the reasoning is already present; a genuinely missing
+   premise stops the topic as an intake-reviewer error. Every repair produces
+   a fresh version and a fresh set of reviews.
+6. Up to three repair rounds are allowed. An unresolved topic is withheld with
+   its findings and responsible component recorded.
+
+## Duration
+
+The budget is derived per request from the declared speaking rate (default
+150 words per minute). The frozen 30-topic benchmark keeps its 35–75 second
+window. Production requests may declare 30 seconds to 5 minutes; the budget
+scales the word target and the allowed cue count rather than switching to a
+different pipeline. Actual spoken duration is validated later, when audio
+exists.
+
+## Visual signature
+
+`signatures.json` holds the configurable visual signatures. The default
+`paper` signature matches the established portrait paper look. Override it
+with `--signature` or `--visual-signature`; it is recorded with every story.
+
+## Commands
+
+Run with the qualified briefgen checkout on `PYTHONPATH`:
+
+```bash
+export PYTHONPATH=/path/to/brief-reviewer-v8:/path/to/story-qualification
+
+# one bundle
+python3 story_qualification.py qualify /path/to/bundle.json \
+  --out /path/to/run/01 --topic 01
+
+# all 30 delivered bundles (35–75 s)
+python3 story_qualification.py benchmark \
+  --cases /tmp/opencode/reviewer-v8-cases.json \
+  --root /path/to/quality-30 --out /path/to/story-runs/benchmark \
+  --min-seconds 35 --max-seconds 75 --signature paper
+
+# independent audit, after the benchmark
+python3 story_qualification.py audit \
+  --run /path/to/story-runs/benchmark --root /path/to/quality-30 \
+  --out /path/to/story-runs/audit
+```
+
+`--only 01,02` limits a benchmark resume to named topics.
+
+## Evidence
+
+Each topic directory keeps:
+
+- `configuration.json` — bundle, brief, pack, rate, duration, signature,
+  skill hashes and model/runtime identity;
+- `intake.json`, `narration-*.json`, `cues-*.json`;
+- fact, prose and cue review receipts;
+- `attempt-*.json` with the combined findings, call names and digests;
+- `final.json` for an accepted story, or `draft.json` plus
+  `terminal-outcome.json` for a withheld one.
+
+The benchmark writes `summary.json` and `benchmark-report.md`. The audit writes
+`audit.json` and `audit-report.md`, including a model verdict, objective
+rechecks, and agreement with the pipeline verdict.
+
+## Tests
+
+`test_story_qualification.py` covers duration derivation, exact quotes,
+numeric gating, citation binding, coverage, repair routing, bounded review
+contract retries, and the audit's objective checks.
