@@ -1,5 +1,15 @@
 # Researched video staging
 
+## 2026-12-06 — Run the handoff from the gate receipts
+
+The cohort runner binds the passed 35-bundle gate to the active tandem
+configuration and each frozen bundle. It reuses Brief Generator's patch
+loop with research disabled, sends every revised candidate through the
+qualified reviewer, and passes only reviewed candidates to intake.
+Once the 30 approvals are recorded, it starts story calibration,
+benchmark and audit using the established 35–75 second cohort window.
+The route is exercised offline; live qualification still needs the gate.
+
 ## 2026-12-06 — Estimate duration from the requested window and speaking rate
 
 A midpoint target encouraged padding simple stories and compressing dense

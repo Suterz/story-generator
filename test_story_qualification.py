@@ -1,13 +1,56 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 try:
+    import review_saved_briefs as saved_briefs
     import story_qualification as q
 except ModuleNotFoundError as error:
     if error.name != "briefgen":
         raise
     q = None
+
+
+@unittest.skipIf(q is None, "requires the companion brief-generator checkout")
+class SavedBriefQualificationTests(unittest.TestCase):
+    def test_repaired_brief_gets_a_fresh_review_and_intake(self):
+        original = {"request": {}, "evidence": {}, "assignment": {},
+                    "brief": {"content": {"answer": "Original"}}}
+        repaired = {**original, "brief": {"content": {"answer": "Revised"}}}
+        qualification = {"bundle_sha256": q.digest(original), "skills": {"prose": "qualified"}}
+
+        def review(_out, _call, _request, _assignment, _pack, brief, label):
+            self.assertEqual(brief, original["brief"] if label == "first" else repaired["brief"])
+            findings = [{"observation": "Incomplete answer"}] if label == "first" else []
+            return {"decision": "reject" if findings else "accept", "findings": findings,
+                    "skills": qualification["skills"]}
+
+        def repair(out, call, request, assignment, findings, *, previous, candidate_reviewer,
+                   frozen_research):
+            self.assertEqual(previous, original)
+            self.assertTrue(frozen_research)
+            self.assertEqual(candidate_reviewer(out, call, {}, repaired["brief"], "02"), [])
+            return repaired
+
+        with TemporaryDirectory() as folder:
+            source, out = Path(folder) / "source", Path(folder) / "run"
+            (source / "retrieval").mkdir(parents=True)
+            out.mkdir()
+            q.save(source / "bundle.json", original)
+            with patch.multiple(saved_briefs, check_brief=lambda *a, **k: None,
+                                verify_snapshots=lambda *a: None, review_bundle=review,
+                                build_ledger=lambda bundle, _out: {"findings": [], "bundle": bundle}), \
+                    patch.object(saved_briefs.semantic, "run", side_effect=repair), \
+                    patch.object(saved_briefs, "intake") as intake:
+                call = type("Call", (), {"identity": {"model": "test"}})()
+                result = saved_briefs.review_topic(out, call, source, qualification, "01")
+                self.assertEqual(intake.call_args.args[2]["bundle"], repaired)
+            self.assertEqual(result["first_pass"], "reject")
+            self.assertEqual(result["status"], "accepted")
+            self.assertTrue(result["repaired"])
+            self.assertEqual(q.read(out / "original.json"), original)
+            self.assertEqual(q.read(out / "bundle.json"), repaired)
 
 
 @unittest.skipIf(q is None, "requires the companion brief-generator checkout")

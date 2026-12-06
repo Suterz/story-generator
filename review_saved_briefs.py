@@ -1,0 +1,136 @@
+"""Re-review the frozen brief cohort after a passed reviewer gate."""
+from argparse import ArgumentParser
+import os
+from pathlib import Path
+
+from briefgen import semantic
+from briefgen.contracts import check_brief, digest, read, save, verify_snapshots
+from briefgen.reviewer_v8 import review_bundle
+from briefgen.runtime import Calls
+from story_qualification import Stop as IntakeStop
+from story_qualification import (
+    audit_command, benchmark_command, build_ledger, clone_call, intake, parser as story_parser,
+)
+
+
+def check_gate(directory, manifest, model):
+    score = read(directory / "gate.json")
+    config = read(directory / "config.json")
+    labels = {f"{topic}-{kind}" for kind in ("accepted", "flawed") for topic in manifest[kind]}
+    if (not score["passed"] or score["failures"] or len(labels) != 35
+            or set(score["cases"]) != labels or config.get("cases_sha256") != digest(manifest)
+            or config["model"] != model):
+        raise ValueError("saved briefs require a complete, matching reviewer gate")
+    return score
+
+
+def review_topic(out, call, directory, qualification, topic):
+    original = read(directory / "bundle.json")
+    original_hash = digest(original)
+    if original_hash != qualification["bundle_sha256"]:
+        raise ValueError("the frozen brief changed after the gate")
+    state = {"topic": topic, "original_sha256": original_hash, "model": call.identity,
+             "qualification_sha256": digest(qualification)}
+    terminal = out / "terminal.json"
+    if terminal.exists():
+        saved = read(terminal)
+        if any(saved[key] != value for key, value in state.items()):
+            raise ValueError("saved-brief receipt does not match this run")
+        if saved["status"] == "accepted" and digest(read(out / "bundle.json")) != saved["bundle_sha256"]:
+            raise ValueError("saved approval no longer matches the delivered artifact")
+        return saved
+    request, pack, brief = (original[key] for key in ("request", "evidence", "brief"))
+    assignment = original["assignment"]
+    save(out / "original.json", original)
+    verify_snapshots(pack, directory / "retrieval")
+    retrieval = out / "retrieval"
+    if not retrieval.exists():
+        retrieval.symlink_to((directory / "retrieval").resolve(), target_is_directory=True)
+    if retrieval.resolve() != (directory / "retrieval").resolve():
+        raise ValueError("repair must use the frozen retrieval directory")
+
+    def check_candidate(run_out, run_call, packet, draft, label):
+        if "reconsideration" in packet:
+            raise semantic.Stop("reviewer_dispute", "The owner disputed the rejection; evidence is preserved.")
+        record = review_bundle(run_out, run_call, request, assignment, pack, draft, label)
+        if record["skills"] != qualification["skills"]:
+            raise ValueError("review skills differ from the passed gate")
+        if label == "first":
+            state["first_pass"] = record["decision"]
+        if record["decision"] == "reviewer_error":
+            raise semantic.Stop("reviewer_error", f"Review {label} failed its response contract.")
+        return record["findings"]
+
+    candidate = original
+    try:
+        check_brief(request, pack, brief, mechanical_only=True)
+        findings = check_candidate(out, call, {}, brief, "first")
+        if findings:
+            candidate = semantic.run(out, call, request, assignment, findings, previous=original,
+                                     candidate_reviewer=check_candidate, frozen_research=True)
+        if candidate["evidence"] != pack or candidate["request"] != request:
+            raise ValueError("repair changed the frozen evidence or request")
+        ledger = build_ledger(candidate, out)
+        if ledger["findings"]:
+            raise ValueError("candidate failed deterministic intake")
+        intake(call, out, ledger, state)
+        save(out / "bundle.json", candidate)
+        state.update(status="accepted", bundle_sha256=digest(candidate),
+                     repaired=candidate["brief"]["content"] != brief["content"])
+    except (semantic.Stop, IntakeStop) as error:
+        state.update(status=error.status, reason=str(error))
+    except (ValueError, RuntimeError) as error:
+        state.update(status="pipeline_error", reason=str(error))
+    save(terminal, state)
+    return state
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--cases", required=True, type=Path)
+    parser.add_argument("--root", required=True, type=Path)
+    parser.add_argument("--gate", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--story-out", required=True, type=Path)
+    parser.add_argument("--tandem-root", required=True, type=Path)
+    parser.add_argument("--lease", type=Path, default=Path.home() / "ai/storyboard-build/v2/gpu.lock")
+    args = parser.parse_args()
+    manifest = read(args.cases)
+    os.environ.setdefault("BRIEFGEN_TANDEM_CONTEXT", "12288")
+    os.environ["BRIEFGEN_REPAIR_LIMIT"] = "3"
+    os.environ.pop("BRIEFGEN_REPAIR_LEDGER", None)  # One durable ledger per topic.
+    args.out.mkdir(parents=True, exist_ok=True)
+    results = {}
+    with Calls.for_tandem(args.out, args.tandem_root, args.lease).tandem(args.tandem_root) as call:
+        score = check_gate(args.gate, manifest, call.identity)
+        save(args.out / "gate-receipt.json", score)
+        for topic, relative in sorted(manifest["accepted"].items()):
+            qualified = read(args.gate / f"review-v8-{topic}-accepted.json")
+            directory = args.out / topic
+            directory.mkdir(exist_ok=True)
+            results[topic] = review_topic(directory, clone_call(call, directory),
+                                          args.root / relative, qualified, topic)
+            state = results[topic]
+            print(f"{topic}: first={state.get('first_pass', 'unavailable')} final={state['status']}", flush=True)
+            save(args.out / "summary.json", results)
+    approved = {topic: topic for topic, state in results.items() if state["status"] == "accepted"}
+    approved_manifest = args.out / "approved.json"
+    save(approved_manifest, {"accepted": approved})
+    if len(approved) != 30:
+        raise SystemExit(f"Stage 1 withheld {30 - len(approved)} briefs; see summary.json")
+
+    common = ["--root", str(args.out), "--tandem-root", str(args.tandem_root), "--lease", str(args.lease)]
+    benchmark = ["benchmark", "--cases", str(approved_manifest),
+                 "--out", str(args.story_out / "benchmark"), *common]
+    benchmark_command(story_parser().parse_args([*benchmark, "--only", "01,02"]))
+    smoke = read(args.story_out / "benchmark/summary.json")
+    if set(smoke) != {"01", "02"} or any(row["status"] != "accepted" for row in smoke.values()):
+        raise SystemExit("Story calibration did not pass; see benchmark/summary.json")
+    benchmark_command(story_parser().parse_args(benchmark))
+    audit_command(story_parser().parse_args([
+        "audit", "--run", str(args.story_out / "benchmark"), "--out", str(args.story_out / "audit"), *common,
+    ]))
+
+
+if __name__ == "__main__":
+    main()

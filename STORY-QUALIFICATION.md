@@ -45,8 +45,20 @@ with `--signature` or `--visual-signature`; it is recorded with every story.
 
 Run with the qualified briefgen checkout on `PYTHONPATH`:
 
+For the frozen cohort, `review_saved_briefs.py` requires the complete passed
+reviewer gate, including the independent core repeats. It re-reviews the saved
+briefs, uses the brief-generator repair planner with research frozen, validates
+and re-reviews repairs, and runs story intake before admitting each bundle.
+With 30 approvals it proceeds to the story calibration, benchmark and audit.
+The output root contains the original bundles, approvals and per-topic verdicts.
+
 ```bash
 export PYTHONPATH=/path/to/brief-reviewer-v8:/path/to/story-qualification
+
+python3 review_saved_briefs.py --cases /path/to/frozen-cases.json \
+  --root /path/to/quality-30 --gate /path/to/passed-reviewer-gate \
+  --out /path/to/qualified-briefs --story-out /path/to/story-runs \
+  --tandem-root /path/to/quality-30
 
 # one bundle
 python3 story_qualification.py qualify /path/to/bundle.json \
