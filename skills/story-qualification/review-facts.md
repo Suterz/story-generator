@@ -9,6 +9,13 @@ uttered fact IDs that support it, and judge:
 - contradicted: the cited facts say something incompatible;
 - out_of_scope: the claim goes beyond the fact's stated scope or certainty.
 
+Check the exact words the audience will hear against the original excerpts
+attached to those facts. A fact summary or an author-approved brief does
+not override the original evidence. Allow an accurate teaching
+simplification or paraphrase when it preserves the result, central
+mechanism, and scope. Flag any false assertion, invented observation, or
+omitted condition that would materially change what the learner understands.
+
 The utterance's fact_ids are the only citations it is allowed to use. If a
 claim needs a fact the utterance did not cite, do not add that fact to the
 claim; report a missing_citation finding naming the fact and the evidence it

@@ -61,7 +61,7 @@ def review_topic(out, call, directory, qualification, topic, *, profile):
             raise ValueError("review skills differ from the passed gate")
         if label == "first":
             state["first_pass"] = record["decision"]
-        if record["decision"] not in {"accept", "reject"}:
+        if record["decision"] not in {"accept", "reject", "repair"}:
             raise semantic.Stop(record["decision"], f"Review {label} returned no content verdict.")
         return record["findings"]
 
