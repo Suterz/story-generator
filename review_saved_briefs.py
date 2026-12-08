@@ -19,17 +19,18 @@ def check_gate(directory, manifest, model):
     labels = {f"{topic}-{kind}" for kind in ("accepted", "flawed") for topic in manifest[kind]}
     if (not score["passed"] or score["failures"] or len(labels) != 35
             or set(score["cases"]) != labels or config.get("cases_sha256") != digest(manifest)
-            or config["model"] != model):
+            or config["model"] != model or config.get("review_profile") not in {"v8", "scoped"}):
         raise ValueError("saved briefs require a complete, matching reviewer gate")
     return score
 
 
-def review_topic(out, call, directory, qualification, topic):
+def review_topic(out, call, directory, qualification, topic, *, profile):
     original = read(directory / "bundle.json")
     original_hash = digest(original)
-    if qualification.get("bundle_sha256") and original_hash != qualification["bundle_sha256"]:
+    if original_hash != qualification["bundle_sha256"]:
         raise ValueError("the frozen brief changed after the gate")
     state = {"topic": topic, "original_sha256": original_hash, "model": call.identity,
+             "review_profile": profile,
              "qualification_sha256": digest(qualification)}
     terminal = out / "terminal.json"
     if terminal.exists():
@@ -52,7 +53,8 @@ def review_topic(out, call, directory, qualification, topic):
     def check_candidate(run_out, run_call, packet, draft, label):
         if "reconsideration" in packet:
             raise semantic.Stop("reviewer_dispute", "The owner disputed the rejection; evidence is preserved.")
-        record = review_bundle(run_out, run_call, request, assignment, pack, draft, label)
+        record = review_bundle(run_out, run_call, request, assignment, pack, draft, label,
+                               profile=profile)
         if record["skills"] != qualification["skills"]:
             raise ValueError("review skills differ from the passed gate")
         if label == "first":
@@ -100,7 +102,7 @@ def main():
     args = parser.parse_args()
     manifest = read(args.cases)
     gate_manifest = read(args.gate_cases) if args.gate_cases else manifest
-    os.environ["BRIEFGEN_REVIEW_PROFILE"] = read(args.gate / "config.json").get("review_profile", "v8")
+    profile = read(args.gate / "config.json")["review_profile"]
     os.environ.setdefault("BRIEFGEN_TANDEM_CONTEXT", "12288")
     os.environ["BRIEFGEN_REPAIR_LIMIT"] = "3"
     os.environ.pop("BRIEFGEN_REPAIR_LEDGER", None)  # One durable ledger per topic.
@@ -109,23 +111,22 @@ def main():
     with Calls.for_tandem(args.out, args.tandem_root, args.lease).tandem(args.tandem_root) as call:
         score = check_gate(args.gate, gate_manifest, call.identity)
         save(args.out / "gate-receipt.json", score)
-        profile = None
-        for topic in sorted(manifest["accepted"]):
-            candidate = read(args.gate / f"review-v8-{topic}-accepted.json")
-            if candidate.get("skills") and candidate.get("model"):
-                profile = candidate
-                break
-        if profile is None:
-            raise ValueError("the passed gate has no usable reviewer profile")
         for topic, relative in sorted(manifest["accepted"].items()):
             directory = args.out / topic
             directory.mkdir(exist_ok=True)
-            bundle_hash = digest(read(args.root / relative / "bundle.json"))
-            topic_receipt = read(args.gate / f"review-v8-{topic}-accepted.json")
-            qualification = (topic_receipt if topic_receipt.get("bundle_sha256") == bundle_hash
-                             else {key: profile[key] for key in ("skills", "model")})
+            qualification = read(args.gate / f"review-v8-{topic}-accepted.json")
+            gate_relative = gate_manifest["accepted"][topic]
+            if relative != gate_relative:
+                repaired = args.root / gate_relative
+                repair = read(repaired.with_name(f"{repaired.name}-repair.json"))
+                if (repair.get("schema_version") != "BenchmarkRepair/1"
+                        or repair["source"] != relative or repair["destination"] != gate_relative
+                        or repair["repaired_bundle_sha256"] != qualification["bundle_sha256"]):
+                    raise ValueError(f"{topic}: missing matching benchmark repair provenance")
+                qualification = {**qualification, "gate_bundle_sha256": qualification["bundle_sha256"],
+                                 "bundle_sha256": repair["original_bundle_sha256"]}
             results[topic] = review_topic(directory, clone_call(call, directory),
-                                          args.root / relative, qualification, topic)
+                                          args.root / relative, qualification, topic, profile=profile)
             state = results[topic]
             print(f"{topic}: first={state.get('first_pass', 'unavailable')} final={state['status']}", flush=True)
             save(args.out / "summary.json", results)

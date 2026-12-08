@@ -20,7 +20,8 @@ class SavedBriefQualificationTests(unittest.TestCase):
         repaired = {**original, "brief": {"content": {"answer": "Revised"}}}
         qualification = {"bundle_sha256": q.digest(original), "skills": {"prose": "qualified"}}
 
-        def review(_out, _call, _request, _assignment, _pack, brief, label):
+        def review(_out, _call, _request, _assignment, _pack, brief, label, *, profile):
+            self.assertEqual(profile, "scoped")
             self.assertEqual(brief, original["brief"] if label == "first" else repaired["brief"])
             findings = [{"observation": "Incomplete answer"}] if label == "first" else []
             return {"decision": "reject" if findings else "accept", "findings": findings,
@@ -44,7 +45,7 @@ class SavedBriefQualificationTests(unittest.TestCase):
                     patch.object(saved_briefs.semantic, "run", side_effect=repair), \
                     patch.object(saved_briefs, "intake") as intake:
                 call = type("Call", (), {"identity": {"model": "test"}})()
-                result = saved_briefs.review_topic(out, call, source, qualification, "01")
+                result = saved_briefs.review_topic(out, call, source, qualification, "01", profile="scoped")
                 self.assertEqual(intake.call_args.args[2]["bundle"], repaired)
             self.assertEqual(result["first_pass"], "reject")
             self.assertEqual(result["status"], "accepted")
