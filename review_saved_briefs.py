@@ -5,7 +5,7 @@ from pathlib import Path
 
 from briefgen import semantic
 from briefgen.contracts import check_brief, digest, read, save, verify_snapshots
-from briefgen.reviewer_v8 import review_bundle
+from briefgen.reviewer_v8 import review_bundle, reviewer_fingerprint
 from briefgen.runtime import Calls
 from story_qualification import Stop as IntakeStop
 from story_qualification import (
@@ -19,7 +19,9 @@ def check_gate(directory, manifest, model):
     labels = {f"{topic}-{kind}" for kind in ("accepted", "flawed") for topic in manifest[kind]}
     if (not score["passed"] or score["failures"] or len(labels) != 35
             or set(score["cases"]) != labels or config.get("cases_sha256") != digest(manifest)
-            or config["model"] != model or config.get("review_profile") not in {"v8", "scoped"}):
+            or score.get("config_sha256") != digest(config)
+            or config["model"] != model or config.get("review_profile") not in {"v8", "scoped"}
+            or config.get("reviewer_sha256") != reviewer_fingerprint(config["review_profile"])):
         raise ValueError("saved briefs require a complete, matching reviewer gate")
     return score
 
@@ -95,6 +97,8 @@ def main():
                         help="Manifest used by the passed gate (defaults to --cases)")
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--gate", required=True, type=Path)
+    parser.add_argument("--validation", required=True, type=Path,
+                        help="Unseen validation receipt for the passed gate")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--story-out", required=True, type=Path)
     parser.add_argument("--tandem-root", required=True, type=Path)
@@ -110,7 +114,13 @@ def main():
     results = {}
     with Calls.for_tandem(args.out, args.tandem_root, args.lease).tandem(args.tandem_root) as call:
         score = check_gate(args.gate, gate_manifest, call.identity)
+        validation = read(args.validation)
+        if (not validation["passed"] or validation["gate_sha256"] != digest(score)
+                or not validation["cases"] or len(validation["cases"]) != validation["commitment"]["count"]
+                or any(not row["match"] for row in validation["cases"].values())):
+            raise ValueError("saved briefs require passing unseen validation for this gate")
         save(args.out / "gate-receipt.json", score)
+        save(args.out / "validation-receipt.json", validation)
         for topic, relative in sorted(manifest["accepted"].items()):
             directory = args.out / topic
             directory.mkdir(exist_ok=True)
