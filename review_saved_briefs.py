@@ -5,7 +5,7 @@ from pathlib import Path
 
 from briefgen import semantic
 from briefgen.contracts import check_brief, digest, read, save, verify_snapshots
-from briefgen.reviewer_v8 import review_bundle, reviewer_fingerprint
+from briefgen.reviewer_v8 import REVIEW_PROFILES, review_bundle, reviewer_fingerprint
 from briefgen.runtime import Calls
 from story_qualification import Stop as IntakeStop
 from story_qualification import (
@@ -20,7 +20,7 @@ def check_gate(directory, manifest, model):
     if (not score["passed"] or score["failures"] or len(labels) != 35
             or set(score["cases"]) != labels or config.get("cases_sha256") != digest(manifest)
             or score.get("config_sha256") != digest(config)
-            or config["model"] != model or config.get("review_profile") not in {"v8", "scoped"}
+            or config["model"] != model or config.get("review_profile") not in REVIEW_PROFILES
             or config.get("reviewer_sha256") != reviewer_fingerprint(config["review_profile"])):
         raise ValueError("saved briefs require a complete, matching reviewer gate")
     return score
