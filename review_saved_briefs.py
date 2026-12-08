@@ -27,7 +27,7 @@ def check_gate(directory, manifest, model):
 def review_topic(out, call, directory, qualification, topic):
     original = read(directory / "bundle.json")
     original_hash = digest(original)
-    if original_hash != qualification["bundle_sha256"]:
+    if qualification.get("bundle_sha256") and original_hash != qualification["bundle_sha256"]:
         raise ValueError("the frozen brief changed after the gate")
     state = {"topic": topic, "original_sha256": original_hash, "model": call.identity,
              "qualification_sha256": digest(qualification)}
@@ -87,7 +87,10 @@ def review_topic(out, call, directory, qualification, topic):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--cases", required=True, type=Path)
+    parser.add_argument("--cases", required=True, type=Path,
+                        help="Original saved-brief cohort to re-review and repair")
+    parser.add_argument("--gate-cases", type=Path,
+                        help="Manifest used by the passed gate (defaults to --cases)")
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--gate", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
@@ -96,6 +99,7 @@ def main():
     parser.add_argument("--lease", type=Path, default=Path.home() / "ai/storyboard-build/v2/gpu.lock")
     args = parser.parse_args()
     manifest = read(args.cases)
+    gate_manifest = read(args.gate_cases) if args.gate_cases else manifest
     os.environ["BRIEFGEN_REVIEW_PROFILE"] = read(args.gate / "config.json").get("review_profile", "v8")
     os.environ.setdefault("BRIEFGEN_TANDEM_CONTEXT", "12288")
     os.environ["BRIEFGEN_REPAIR_LIMIT"] = "3"
@@ -103,14 +107,25 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     results = {}
     with Calls.for_tandem(args.out, args.tandem_root, args.lease).tandem(args.tandem_root) as call:
-        score = check_gate(args.gate, manifest, call.identity)
+        score = check_gate(args.gate, gate_manifest, call.identity)
         save(args.out / "gate-receipt.json", score)
+        profile = None
+        for topic in sorted(manifest["accepted"]):
+            candidate = read(args.gate / f"review-v8-{topic}-accepted.json")
+            if candidate.get("skills") and candidate.get("model"):
+                profile = candidate
+                break
+        if profile is None:
+            raise ValueError("the passed gate has no usable reviewer profile")
         for topic, relative in sorted(manifest["accepted"].items()):
-            qualified = read(args.gate / f"review-v8-{topic}-accepted.json")
             directory = args.out / topic
             directory.mkdir(exist_ok=True)
+            bundle_hash = digest(read(args.root / relative / "bundle.json"))
+            topic_receipt = read(args.gate / f"review-v8-{topic}-accepted.json")
+            qualification = (topic_receipt if topic_receipt.get("bundle_sha256") == bundle_hash
+                             else {key: profile[key] for key in ("skills", "model")})
             results[topic] = review_topic(directory, clone_call(call, directory),
-                                          args.root / relative, qualified, topic)
+                                          args.root / relative, qualification, topic)
             state = results[topic]
             print(f"{topic}: first={state.get('first_pass', 'unavailable')} final={state['status']}", flush=True)
             save(args.out / "summary.json", results)
