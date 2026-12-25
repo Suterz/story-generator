@@ -5,8 +5,9 @@ from pathlib import Path
 
 from briefgen import semantic
 from briefgen.contracts import check_brief, digest, read, save, verify_snapshots
+from briefgen.educational_quality import ACTIVE_SHA, check_bundle, check_manifest, evaluation_policy, expected_decision
 from briefgen.repair_budget import repair_limit
-from briefgen.reviewer_v8 import REVIEW_PROFILES, review_bundle, reviewer_fingerprint
+from briefgen.reviewer_v8 import review_bundle, reviewer_fingerprint
 from briefgen.runtime import Calls
 from story_qualification import Stop as IntakeStop
 from story_qualification import (
@@ -15,20 +16,37 @@ from story_qualification import (
 
 
 def check_gate(directory, manifest, model):
+    """Only the full active v3 legacy gate can drive the legacy planner."""
+    check_manifest(manifest)
+    if digest(manifest) != ACTIVE_SHA:
+        raise ValueError("use the active reviewer-v8-cases-v3.json gate manifest")
     score = read(directory / "gate.json")
     config = read(directory / "config.json")
+    policy = evaluation_policy("educational", manifest)
     labels = {f"{topic}-{kind}" for kind in ("accepted", "flawed") for topic in manifest[kind]}
-    if (not score["passed"] or score["failures"] or len(labels) != 35
-            or set(score["cases"]) != labels or config.get("cases_sha256") != digest(manifest)
+    if (score["passed"] is not True or score["failures"] or score.get("qualification_credit") == 0
+            or set(score["cases"]) != labels or config.get("cases_sha256") != ACTIVE_SHA
             or score.get("config_sha256") != digest(config)
-            or config["model"] != model or config.get("review_profile") not in REVIEW_PROFILES
-            or config.get("reviewer_sha256") != reviewer_fingerprint(config["review_profile"])):
+            or score.get("evaluation_policy") != policy["schema_version"]
+            or config.get("evaluation_policy_sha256") != digest(policy)
+            or config["model"] != model or config.get("review_profile") != "educational"
+            or config.get("reviewer_sha256") != reviewer_fingerprint("educational")):
         raise ValueError("saved briefs require a complete, matching reviewer gate")
+    for label in labels:
+        topic, kind = label.split("-")
+        row = score["cases"][label]
+        expected = expected_decision(policy, kind, topic)
+        if (row.get("decision") != expected or row.get("expected") != expected or row.get("errors") != 0
+                or kind == "flawed" and row.get("defect_named") is not True
+                or topic in manifest["flawed"] and row.get("repeat_decision") != expected
+                or expected == "repair" and not (row.get("repair_passed") and row.get("repeat_repair_passed"))):
+            raise ValueError(f"{label}: missing or inconsistent full gate result")
     return score
 
 
 def review_topic(out, call, directory, qualification, topic, *, profile):
     original = read(directory / "bundle.json")
+    check_bundle(original)
     if original.get("schema_version") == "BriefBundle/2" or "claim_citations" in original:
         raise ValueError("the legacy repair planner cannot preserve statement citations")
     original_hash = digest(original)
@@ -110,16 +128,25 @@ def main():
     repair_limit()
     manifest = read(args.cases)
     gate_manifest = read(args.gate_cases) if args.gate_cases else manifest
-    profile = read(args.gate / "config.json")["review_profile"]
+    check_manifest({"accepted": manifest["accepted"], "flawed": manifest.get("flawed", {})})
+    if set(manifest["accepted"]) != set(gate_manifest["accepted"]):
+        parser.error("the saved topics must match the complete active gate")
+    config = read(args.gate / "config.json")
+    score = check_gate(args.gate, gate_manifest, config["model"])
+    profile = config["review_profile"]
     os.environ.setdefault("BRIEFGEN_TANDEM_CONTEXT", "12288")
     args.out.mkdir(parents=True, exist_ok=True)
     results = {}
     with Calls.for_tandem(args.out, args.tandem_root, args.lease).tandem(args.tandem_root) as call:
-        score = check_gate(args.gate, gate_manifest, call.identity)
+        if config["model"] != call.identity:
+            raise ValueError("the saved-brief model differs from the reviewer gate")
         validation = read(args.validation)
-        if (not validation["passed"] or validation["gate_sha256"] != digest(score)
+        if (validation["passed"] is not True or validation["gate_sha256"] != digest(score)
+                or validation.get("evaluation_policy") != score["evaluation_policy"]
+                or validation.get("qualification_credit") == 0
                 or not validation["cases"] or len(validation["cases"]) != validation["commitment"]["count"]
-                or any(not row["match"] for row in validation["cases"].values())):
+                or any(row["match"] is not True or row["expected"] != row["actual"]
+                       for row in validation["cases"].values())):
             raise ValueError("saved briefs require passing unseen validation for this gate")
         save(args.out / "gate-receipt.json", score)
         save(args.out / "validation-receipt.json", validation)
@@ -145,15 +172,17 @@ def main():
     approved = {topic: topic for topic, state in results.items() if state["status"] == "accepted"}
     approved_manifest = args.out / "approved.json"
     save(approved_manifest, {"accepted": approved})
-    if len(approved) != 30:
-        raise SystemExit(f"Stage 1 withheld {30 - len(approved)} briefs; see summary.json")
+    missing = gate_manifest["accepted"].keys() - approved.keys()
+    if missing:
+        raise SystemExit(f"Stage 1 withheld {len(missing)} briefs; see summary.json")
 
     common = ["--root", str(args.out), "--tandem-root", str(args.tandem_root), "--lease", str(args.lease)]
     benchmark = ["benchmark", "--cases", str(approved_manifest),
                  "--out", str(args.story_out / "benchmark"), *common]
-    benchmark_command(story_parser().parse_args([*benchmark, "--only", "01,02"]))
+    calibration = sorted(approved)[:2]
+    benchmark_command(story_parser().parse_args([*benchmark, "--only", ",".join(calibration)]))
     smoke = read(args.story_out / "benchmark/summary.json")
-    if set(smoke) != {"01", "02"} or any(row["status"] != "accepted" for row in smoke.values()):
+    if set(smoke) != set(calibration) or any(row["status"] != "accepted" for row in smoke.values()):
         raise SystemExit("Story calibration did not pass; see benchmark/summary.json")
     benchmark_command(story_parser().parse_args(benchmark))
     audit_command(story_parser().parse_args([

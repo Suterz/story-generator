@@ -71,38 +71,42 @@ with `--signature` or `--visual-signature`; it is recorded with every story.
 
 Run with the qualified briefgen checkout on `PYTHONPATH`:
 
-For the frozen cohort, `review_saved_briefs.py` requires the complete passed
-reviewer gate, including the independent core repeats. It re-reviews the saved
-briefs, uses the brief-generator repair planner with research frozen, validates
-and re-reviews repairs, and runs story intake before admitting each bundle.
-With 30 approvals it proceeds to the story calibration, benchmark and audit.
-The output root contains the original bundles, approvals and per-topic verdicts.
+`review_saved_briefs.py` supports the legacy `EducationalQuality/1` route
+with the active v3 manifest only. It requires a passing full reviewer gate,
+the independent core repeats, both citation copy checks and a matching
+validation receipt. Development studies carry zero qualification credit.
+The runner reviews the saved briefs, keeps research frozen during repair,
+reviews each revised candidate and requires intake before approving it.
+After all 29 active topics pass, it uses the first two active IDs for
+calibration, then continues to the complete benchmark and audit.
+The integrated reviewer has a separate qualification process.
 
 ```bash
 export PYTHONPATH=/path/to/brief-reviewer-v8:/path/to/story-qualification
 
-python3 review_saved_briefs.py --cases /path/to/frozen-cases.json \
-  --root /path/to/quality-30 --gate /path/to/passed-reviewer-gate \
+python3 review_saved_briefs.py --cases /path/to/brief-reviewer-v8/benchmarks/reviewer-v8-cases-v3.json \
+   --root /path/to/quality-30 --gate /path/to/passed-reviewer-gate \
+   --validation /path/to/passed-validation/validation.json \
   --out /path/to/qualified-briefs --story-out /path/to/story-runs \
   --tandem-root /path/to/quality-30
 
 # one bundle
 python3 story_qualification.py qualify /path/to/bundle.json \
-  --out /path/to/run/01 --topic 01
+  --out /path/to/run/02 --topic 02
 
-# all 30 delivered bundles (35–75 s)
+# all approved active bundles (35–75 s)
 python3 story_qualification.py benchmark \
-  --cases /tmp/opencode/reviewer-v8-cases.json \
-  --root /path/to/quality-30 --out /path/to/story-runs/benchmark \
+  --cases /path/to/qualified-briefs/approved.json \
+  --root /path/to/qualified-briefs --out /path/to/story-runs/benchmark \
   --min-seconds 35 --max-seconds 75 --signature paper
 
 # independent audit, after the benchmark
 python3 story_qualification.py audit \
-  --run /path/to/story-runs/benchmark --root /path/to/quality-30 \
+  --run /path/to/story-runs/benchmark --root /path/to/qualified-briefs \
   --out /path/to/story-runs/audit
 ```
 
-`--only 01,02` limits a benchmark resume to named topics.
+`--only 02,03` limits a benchmark resume to named topics.
 
 ## Evidence
 

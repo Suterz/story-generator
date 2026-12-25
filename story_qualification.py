@@ -1172,6 +1172,9 @@ def benchmark_command(args):
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
     cases = read(args.cases)
+    if "accepted" in cases and "flawed" in cases:
+        from briefgen.educational_quality import check_manifest
+        check_manifest(cases)
     cases = cases.get("accepted", cases)
     only = {item for item in args.only.split(",") if item}
     with Calls.for_tandem(out, args.tandem_root, args.lease).tandem(args.tandem_root) as call:

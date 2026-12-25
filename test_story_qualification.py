@@ -1,3 +1,4 @@
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -14,6 +15,58 @@ except ModuleNotFoundError as error:
 
 @unittest.skipIf(q is None, "requires the companion brief-generator checkout")
 class SavedBriefQualificationTests(unittest.TestCase):
+    def test_saved_gate_requires_the_active_policy_controls_and_repeats(self):
+        from briefgen.educational_quality import ACTIVE_MANIFEST
+
+        cases = q.read(ACTIVE_MANIFEST)
+        policy = saved_briefs.evaluation_policy("educational", cases)
+        model = {"fixture": True}
+        config = {"model": model, "review_profile": "educational", "cases_sha256": q.digest(cases),
+                  "reviewer_sha256": saved_briefs.reviewer_fingerprint("educational"),
+                  "evaluation_policy_sha256": q.digest(policy)}
+        score = {"passed": True, "config_sha256": q.digest(config), "failures": [], "cases": {},
+                 "evaluation_policy": policy["schema_version"]}
+        for kind in ("accepted", "flawed"):
+            for topic in cases[kind]:
+                expected = saved_briefs.expected_decision(policy, kind, topic)
+                row = {"expected": expected, "decision": expected, "errors": 0}
+                if kind == "flawed":
+                    row["defect_named"] = True
+                if topic in cases["flawed"]:
+                    row["repeat_decision"] = expected
+                if expected == "repair":
+                    row.update(repair_passed=True, repeat_repair_passed=True)
+                score["cases"][f"{topic}-{kind}"] = row
+        self.assertEqual(len(score["cases"]), 33)
+        self.assertEqual(sum("repeat_decision" in r for r in score["cases"].values()), 8)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            q.save(root / "config.json", config)
+            q.save(root / "gate.json", score)
+            self.assertEqual(saved_briefs.check_gate(root, cases, model), score)
+            with self.assertRaises(ValueError):
+                saved_briefs.check_gate(root, cases, {"fixture": "other"})
+            subset = deepcopy(cases)
+            subset["accepted"].pop("02")
+            with self.assertRaisesRegex(ValueError, "active"):
+                saved_briefs.check_gate(root, subset, model)
+            for damage in ("incomplete", "repeat", "miss", "copy", "diagnostic"):
+                broken = deepcopy(score)
+                results = broken["cases"]
+                if damage == "incomplete":
+                    del results["02-flawed"]
+                elif damage == "repeat":
+                    del results["16-accepted"]["repeat_decision"]
+                elif damage == "miss":
+                    results["05-flawed"]["decision"] = "accept"
+                elif damage == "copy":
+                    results["28-flawed"]["repeat_repair_passed"] = False
+                else:
+                    broken["qualification_credit"] = 0
+                q.save(root / "gate.json", broken)
+                with self.assertRaises(ValueError):
+                    saved_briefs.check_gate(root, cases, model)
+
     def test_repaired_brief_gets_a_fresh_review_and_intake(self):
         original = {"request": {}, "evidence": {}, "assignment": {},
                     "brief": {"content": {"answer": "Original"}}}
@@ -45,7 +98,7 @@ class SavedBriefQualificationTests(unittest.TestCase):
                     patch.object(saved_briefs.semantic, "run", side_effect=repair), \
                     patch.object(saved_briefs, "intake") as intake:
                 call = type("Call", (), {"identity": {"model": "test"}})()
-                result = saved_briefs.review_topic(out, call, source, qualification, "01", profile="scoped")
+                result = saved_briefs.review_topic(out, call, source, qualification, "example", profile="scoped")
                 self.assertEqual(intake.call_args.args[2]["bundle"], repaired)
             self.assertEqual(result["first_pass"], "reject")
             self.assertEqual(result["status"], "accepted")

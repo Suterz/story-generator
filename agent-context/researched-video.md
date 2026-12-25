@@ -1,5 +1,21 @@
 # Researched video staging
 
+## 2026-12-25 — Require the active historical manifest
+
+The saved-brief runner counted 35 labels, demanded 30 approvals and
+started calibration with a retired topic. The active companion gate at
+`24e70ce` specifies 29 positive controls and four challenges. A simulated
+33-label record failed the obsolete size check. Bind the legacy planner
+to the active manifest and `EducationalQuality/1`, checking each expected
+decision, eight independent repeats and both citation repairs before
+selecting a model. Calibration takes the first two active IDs.
+
+In disposable directories the CLI rejected a zero-credit record and a
+missing control. A complete fixture reached a deliberately absent model.
+Tests also rejected a missing repeat, wrong verdict, changed model and
+failed repeat repair. Both the real validation input and the story model
+remained unused. 122 tests passed. This change supplies no gate result.
+
 ## 2026-12-25 — Share the job's repair limit
 
 Hypothesis: restarting the count at story intake allows extra rewrites.

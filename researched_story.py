@@ -448,6 +448,9 @@ def project(args, request, content, draft, evidence=None):
 
 
 def evidence_packet(bundle):
+    from briefgen.educational_quality import check_bundle
+
+    check_bundle(bundle)
     if bundle.get("schema_version") == "BriefBundle/2" or "claim_citations" in bundle:
         raise Stop("unsupported_brief_version",
                    "This production path cannot preserve citations attached to individual statements.")
