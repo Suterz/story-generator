@@ -1,8 +1,10 @@
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 try:
     import story_qualification as q
@@ -212,3 +214,65 @@ class StatementEvidenceTests(unittest.TestCase):
         self.assertNotIn("claim_locations", q.UTTERANCE["properties"])
         self.assertNotIn("claim_locations", q.REVIEW_FINDING["properties"])
         self.assertEqual(q.fact_review_schema(q.build_ledger(self.original, self.folder)), q.FACT_REVIEW)
+
+    def short_story(self, out):
+        q.save(self.folder / "bundle.json", self.bundle)
+        args = q.parser().parse_args(["qualify", str(self.folder), "--out", str(out)])
+        names = []
+
+        def call(name, *_):
+            names.append(name)
+            return {"intake-answer": {"answer": READING, "gap": None},
+                    "intake-complete": {"status": "complete", "reason": "The reading is present."}
+                    }.get(name, self.narration)
+
+        call.identity = {"fixture": True}
+        result = q.run_topic(call, args, self.folder, out, "gauge")
+        self.assertTrue(all(r["status"] == "repair" for r in result["attempts"]))
+        self.assertFalse(result["delivery_authorized"])
+        return result, [name for name in names if name.startswith("author-")]
+
+    def test_spent_external_brief_ticket_stops_story_rewrites(self):
+        ledger = self.folder.parent / "job.sqlite3"
+        with patch.dict(os.environ, {q.ENVIRONMENT_KEY: str(ledger), "BRIEFGEN_REPAIR_LIMIT": "1"}):
+            self.assertEqual(q.claim(ledger, "brief", "edit", 2), 1)
+            result, names = self.short_story(self.folder.parent / "out")
+            self.assertEqual(names, ["author-narration-01"])
+            self.assertEqual(result["status"], "repair_budget_exhausted")
+            self.assertEqual(result["repair_tickets"], [])
+            self.assertEqual(result["findings"], result["attempts"][0]["findings"])
+
+    def test_saved_brief_continues_with_only_one_ticket_and_resume_is_idempotent(self):
+        out = self.folder.parent / "story"
+        with patch.dict(os.environ, {"BRIEFGEN_REPAIR_LIMIT": "3"}):
+            os.environ.pop(q.ENVIRONMENT_KEY, None)
+            settings = q.repair_settings(self.folder)
+            ledger = Path(settings["ledger"])
+            for i in range(1, 3):
+                self.assertEqual(q.claim(ledger, "brief", "edit", i+1), i)
+            q.save(self.folder / "terminal.json", {"status": "accepted", "bundle_sha256": q.digest(self.bundle),
+                                                    "repair_budget": settings, "repaired": True})
+            for _ in range(2):
+                result, names = self.short_story(out)
+                self.assertEqual(names, ["author-narration-01", "author-narration-02"])
+                self.assertEqual(result["repair_tickets"], [{"attempt": 2, "ticket": 3}])
+                self.assertEqual(result["status"], "repair_budget_exhausted")
+            self.assertIsNone(q.claim(ledger, "story", "extra", 3))
+            with patch.dict(os.environ, {q.ENVIRONMENT_KEY: str(out / "other.sqlite3")}):
+                with self.assertRaisesRegex(ValueError, "shared repair budget"):
+                    self.short_story(out)
+            ledger.unlink()
+            with self.assertRaisesRegex(ValueError, "shared repair budget"):
+                self.short_story(out)
+
+    def test_lower_limits_bound_the_number_of_story_revisions(self):
+        for n in (0, 1, 3):
+            with patch.dict(os.environ, {"BRIEFGEN_REPAIR_LIMIT": str(n)}):
+                os.environ.pop(q.ENVIRONMENT_KEY, None)
+                result, names = self.short_story(self.folder.parent / f"case-{n}")
+                self.assertEqual(len(names), n+1)
+                self.assertEqual(result["status"], "withheld")
+                self.assertEqual(len(result["repair_tickets"]), n)
+        with patch.dict(os.environ, {"BRIEFGEN_REPAIR_LIMIT": "4"}):
+            with self.assertRaisesRegex(ValueError, "BRIEFGEN_REPAIR_LIMIT"):
+                self.short_story(self.folder.parent / "invalid")

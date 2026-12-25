@@ -22,8 +22,17 @@ the renderer-coupled `produce()` path.
    checks whether the reasoning is already present; a genuinely missing
    premise stops the topic as an intake-reviewer error. Every repair produces
    a fresh version and a fresh set of reviews.
-6. Up to three repair rounds are allowed. An unresolved topic is withheld with
-   its findings and responsible component recorded.
+6. The brief and story share up to three content repairs per job. Set
+   `BRIEFGEN_REPAIR_LIMIT` to 0–3 to lower the ceiling. The first story
+   attempt is free. Each subsequent round spends one ticket. The story's
+   `--repair-rounds` may further restrict the number of rewrites. An
+   unresolved topic is withheld with its findings and responsible component.
+
+A standalone job uses `repair-ledger.sqlite3` in its output directory.
+Saved approvals carry their own ledger path and limit into story intake.
+`BRIEFGEN_REPAIR_LEDGER` names an existing job's shared ledger. Keep the
+same settings on resume. An explicit ledger applies to the whole invocation;
+leave it unset for independent per-topic budgets in a cohort.
 
 ## Experimental statement citations
 

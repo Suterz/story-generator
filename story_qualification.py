@@ -34,6 +34,7 @@ from briefgen.contracts import (
     verify_teaching_order,
 )
 from briefgen.runtime import Calls, sha
+from briefgen.repair_budget import ENVIRONMENT_KEY, LIMIT, claim, repair_limit
 from researched_story import observed_arithmetic, validate_cue_sequence
 
 HOME = Path.home()
@@ -41,7 +42,7 @@ ROOT = Path(__file__).resolve().parent
 SKILLS = ROOT / "skills/story-qualification"
 WRITER_SKILLS = ROOT / "skills/researched-writer"
 SIGNATURES = read(ROOT / "signatures.json")
-MAX_REPAIRS = 3
+MAX_REPAIRS = LIMIT
 BENCHMARK_WINDOW = (35, 75)
 PAUSE = {"type": "integer", "minimum": 0, "maximum": 2000}
 SOFT_TEXT = {"type": "string", "maxLength": 3000}
@@ -889,15 +890,34 @@ def route(findings, call, out, ledger, revision):
     return narration, cues
 
 
-def run_topic(call, args, directory, out, topic):
-    out.mkdir(parents=True, exist_ok=True)
-    bundle = read(directory / "bundle.json")
-    ledger = build_ledger(bundle, directory)
+def repair_settings(out):
+    path = Path(os.environ.get(ENVIRONMENT_KEY, out / "repair-ledger.sqlite3")).resolve()
+    return {"limit": repair_limit(), "ledger": str(path)}
+
+
+def story_budget(directory, out, bundle_sha256):
+    """A saved approval continues the same job; a standalone qualification starts its own."""
+    approval = directory / "terminal.json"
+    if not approval.exists():
+        return repair_settings(out)
+    receipt = read(approval)
+    budget = repair_settings(directory)
+    if (receipt.get("status") != "accepted" or receipt.get("bundle_sha256") != bundle_sha256
+            or receipt.get("repair_budget") != budget
+            or receipt.get("repaired") and not Path(budget["ledger"]).is_file()):
+        raise ValueError("saved approval or shared repair budget changed")
+    return budget
+
+
+def topic_configuration(call, args, directory, out, topic, ledger):
+    if not 0 <= args.repair_rounds <= MAX_REPAIRS:
+        raise ValueError(f"repair rounds must be 0..{MAX_REPAIRS}")
+    budget = story_budget(directory, out, ledger["bundle_sha256"])
     rate = args.speaking_rate
     duration = duration_budget(ledger["request"]["delivery"], rate,
                                args.min_seconds, args.max_seconds)
     signature = signature_config(args.signature, args.visual_signature)
-    configuration = {
+    return {
         "schema_version": "StoryQualificationConfig/1",
         "topic": topic,
         "bundle_sha256": ledger["bundle_sha256"],
@@ -906,17 +926,26 @@ def run_topic(call, args, directory, out, topic):
         "speaking_rate_wpm": rate,
         "duration": duration,
         "signature": signature,
-        "repair_rounds": args.repair_rounds,
+        "repair_budget": budget,
+        "repair_rounds": min(args.repair_rounds, budget["limit"]),
         "skills": skill_hashes(),
         "model": call.identity,
     }
+
+
+def run_topic(call, args, directory, out, topic):
+    out.mkdir(parents=True, exist_ok=True)
+    ledger = build_ledger(read(directory / "bundle.json"), directory)
+    configuration = topic_configuration(call, args, directory, out, topic, ledger)
+    duration, rate, signature = (configuration[k] for k in ("duration", "speaking_rate_wpm", "signature"))
+    rounds = configuration["repair_rounds"]
     config_path = out / "configuration.json"
     if config_path.exists() and read(config_path) != configuration:
         raise ValueError("story qualification configuration changed; use a new run directory")
     save(config_path, configuration)
     state = {"status": "withheld", "topic": topic, "bundle_sha256": ledger["bundle_sha256"],
              "brief_sha256": ledger["brief_sha256"],
-             "configuration_sha256": digest(configuration), "attempts": [],
+             "configuration_sha256": digest(configuration), "attempts": [], "repair_tickets": [],
              "render_submitted": False, "delivery_authorized": False,
              "model": call.identity}
     narration = cues = None
@@ -929,7 +958,14 @@ def run_topic(call, args, directory, out, topic):
         state["intake_sha256"] = digest(state["intake"])
         pending_narration, pending_cues = [], []
         last = None
-        for attempt in range(1, args.repair_rounds + 2):
+        for attempt in range(1, rounds + 2):
+            if attempt > 1:
+                ticket = claim(Path(configuration["repair_budget"]["ledger"]), str(out.resolve()),
+                               "story_revision", attempt)
+                if ticket is None:
+                    raise Stop("repair_budget_exhausted", "No shared content repairs remain.",
+                               findings=last, diagnosis=_diagnose(last))
+                state["repair_tickets"].append({"attempt": attempt, "ticket": ticket})
             if narration is None or pending_narration:
                 narration, narration_call = author_narration(
                     call, out, ledger, state, duration, attempt, pending_narration, narration)
@@ -941,7 +977,7 @@ def run_topic(call, args, directory, out, topic):
                      {"findings": narration_findings, "metrics": metrics})
                 state["attempts"].append({"attempt": attempt, "status": "repair",
                                           "findings": narration_findings})
-                if attempt <= args.repair_rounds:
+                if attempt <= rounds:
                     pending_narration, pending_cues = narration_findings, []
                     continue
                 raise Stop("withheld", "narration failed deterministic checks after the repair budget",
@@ -956,7 +992,7 @@ def run_topic(call, args, directory, out, topic):
                      {"findings": cue_findings, "metrics": cue_metrics})
                 state["attempts"].append({"attempt": attempt, "status": "repair",
                                           "findings": cue_findings})
-                if attempt <= args.repair_rounds:
+                if attempt <= rounds:
                     pending_narration, pending_cues = [], cue_findings
                     continue
                 raise Stop("withheld", "cues failed deterministic checks after the repair budget",
@@ -1030,7 +1066,7 @@ def run_topic(call, args, directory, out, topic):
                 break
             last = combined
             state["attempts"].append({"attempt": attempt, "status": "repair", "findings": combined})
-            if attempt <= args.repair_rounds:
+            if attempt <= rounds:
                 pending_narration, pending_cues = route(combined, call, out, ledger, attempt)
                 continue
             raise Stop("withheld", "story reviews still have findings after the repair budget",
@@ -1111,6 +1147,7 @@ def clone_call(call, out):
 
 
 def qualify_command(args):
+    repair_limit()
     os.environ.setdefault("BRIEFGEN_TANDEM_CONTEXT", "12288")
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -1130,6 +1167,7 @@ def qualify_command(args):
 
 
 def benchmark_command(args):
+    repair_limit()
     os.environ.setdefault("BRIEFGEN_TANDEM_CONTEXT", "12288")
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -1152,6 +1190,19 @@ def benchmark_command(args):
             terminal = topic_out / "terminal-outcome.json"
             if terminal.exists():
                 state = read(terminal)
+                directory = args.root / relative
+                ledger = build_ledger(read(directory / "bundle.json"), directory)
+                expected = topic_configuration(call, args, directory, topic_out, topic, ledger)
+                if (state.get("configuration_sha256") != digest(expected)
+                        or read(topic_out / "configuration.json") != expected
+                        or state.get("bundle_sha256") != ledger["bundle_sha256"]):
+                    raise ValueError(f"{topic}: cannot resume with a different bundle or story configuration")
+                if state.get("status") == "accepted":
+                    story = read(topic_out / "final.json")
+                    findings, _ = audit_checks(story, ledger, expected["duration"], final=True,
+                                               expected_sha256=state["final_sha256"])
+                    if findings:
+                        raise ValueError(f"{topic}: accepted story no longer matches its review")
             else:
                 topic_call = clone_call(call, topic_out)
                 try:

@@ -5,11 +5,12 @@ from pathlib import Path
 
 from briefgen import semantic
 from briefgen.contracts import check_brief, digest, read, save, verify_snapshots
+from briefgen.repair_budget import repair_limit
 from briefgen.reviewer_v8 import REVIEW_PROFILES, review_bundle, reviewer_fingerprint
 from briefgen.runtime import Calls
 from story_qualification import Stop as IntakeStop
 from story_qualification import (
-    audit_command, benchmark_command, build_ledger, clone_call, intake, parser as story_parser,
+    audit_command, benchmark_command, build_ledger, clone_call, intake, parser as story_parser, repair_settings,
 )
 
 
@@ -34,7 +35,7 @@ def review_topic(out, call, directory, qualification, topic, *, profile):
     if original_hash != qualification["bundle_sha256"]:
         raise ValueError("the frozen brief changed after the gate")
     state = {"topic": topic, "original_sha256": original_hash, "model": call.identity,
-             "review_profile": profile,
+             "review_profile": profile, "repair_budget": repair_settings(out),
              "qualification_sha256": digest(qualification)}
     terminal = out / "terminal.json"
     if terminal.exists():
@@ -106,12 +107,11 @@ def main():
     parser.add_argument("--tandem-root", required=True, type=Path)
     parser.add_argument("--lease", type=Path, default=Path.home() / "ai/storyboard-build/v2/gpu.lock")
     args = parser.parse_args()
+    repair_limit()
     manifest = read(args.cases)
     gate_manifest = read(args.gate_cases) if args.gate_cases else manifest
     profile = read(args.gate / "config.json")["review_profile"]
     os.environ.setdefault("BRIEFGEN_TANDEM_CONTEXT", "12288")
-    os.environ["BRIEFGEN_REPAIR_LIMIT"] = "3"
-    os.environ.pop("BRIEFGEN_REPAIR_LEDGER", None)  # One durable ledger per topic.
     args.out.mkdir(parents=True, exist_ok=True)
     results = {}
     with Calls.for_tandem(args.out, args.tandem_root, args.lease).tandem(args.tandem_root) as call:

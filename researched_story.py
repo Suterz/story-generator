@@ -480,7 +480,7 @@ def spend_repair(ledger, stage, operation, revision):
         from briefgen.repair_budget import claim
 
         if claim(ledger, str(stage.resolve()), operation, revision) is None:
-            raise Stop("repair_budget_exhausted", "The job has used all three content repairs.")
+            raise Stop("repair_budget_exhausted", "No shared content repairs remain.")
 
 
 def verify_intake_gaps(call, out, request, content, findings):
@@ -995,9 +995,14 @@ def run(args):
     elif os.getenv("RESEARCHED_SHAPE_BOUNDS") == "1":
         configuration["shapes_geometry"] = "bounding-box-v1"
     ledger = None
-    if os.getenv("RESEARCHED_SHARED_REPAIR_BUDGET") == "1":
-        ledger = out.resolve() / "repair-ledger.sqlite3"
+    if (os.getenv("RESEARCHED_SHARED_REPAIR_BUDGET") == "1" or "BRIEFGEN_REPAIR_LEDGER" in os.environ
+            or "BRIEFGEN_REPAIR_LIMIT" in os.environ):
+        from briefgen.repair_budget import ENVIRONMENT_KEY, repair_limit
+
+        ledger = Path(os.environ.get(ENVIRONMENT_KEY, out / "repair-ledger.sqlite3")).resolve()
         configuration["repair_budget"] = "shared-content-v1"
+        configuration["repair_limit"] = repair_limit()
+        configuration["repair_ledger"] = str(ledger)
         if os.getenv("RESEARCHED_DELIVERED_BRIEF_RETURN") == "1":
             configuration["delivered_brief_return"] = "v1"
     config_path = out / "workflow-config.json"
@@ -1011,7 +1016,6 @@ def run(args):
         print(final.read_text(), end="")
         return
     environment = {**os.environ}
-    environment.pop("BRIEFGEN_REPAIR_LEDGER", None)
     if ledger is not None:
         environment["BRIEFGEN_REPAIR_LEDGER"] = str(ledger)
     if args.video_repo:

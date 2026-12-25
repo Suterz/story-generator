@@ -1,5 +1,24 @@
 # Researched video staging
 
+## 2026-12-25 — Share the job's repair limit
+
+Hypothesis: restarting the count at story intake allows extra rewrites.
+On a short rain-gauge fixture with its one ticket already spent on the
+brief, `8891993` called the narrator four times. The saved cohort
+runner also changed a limit of one to three and removed the supplied
+ledger path before model selection.
+
+Carry the shared path and limit with the saved approval. Charge each
+new story revision before rewriting. The same fixture now stops after
+the initial narration. With two prior tickets and a ceiling of three,
+the story used ticket three, reused it on replay, and could not proceed
+to a further revision. Changed paths and a missing spent ledger blocked
+the handoff. Standalone limits of 0, 1 and 3 allowed 1, 2 and 4 total
+drafts. `qualify` rejected −1 and 4 before runtime selection. The saved
+runner and `storygen.py run` retained the configured limit and path.
+121 tests passed. These were offline calls with fixed replies or a
+deliberately unavailable runtime.
+
 ## 2026-12-25 — Statement citations at the brief boundary
 
 At `06e5af9`, removing all nine local links or staling their target
