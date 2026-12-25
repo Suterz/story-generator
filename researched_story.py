@@ -448,6 +448,9 @@ def project(args, request, content, draft, evidence=None):
 
 
 def evidence_packet(bundle):
+    if bundle.get("schema_version") == "BriefBundle/2" or "claim_citations" in bundle:
+        raise Stop("unsupported_brief_version",
+                   "This production path cannot preserve citations attached to individual statements.")
     request, pack, brief = (bundle[name] for name in ("request", "evidence", "brief"))
     semantic = bundle.get("workflow") == "semantic-web-v1"
     check_brief(request, pack, brief, **({"mechanical_only": True} if semantic else {}))

@@ -25,6 +25,23 @@ the renderer-coupled `produce()` path.
 6. Up to three repair rounds are allowed. An unresolved topic is withheld with
    its findings and responsible component recorded.
 
+## Experimental statement citations
+
+This branch requires the companion Brief Generator with the statement
+reader (`24e70ce` or compatible). With a `BriefBundle/2`, intake validates
+the source snapshots, brief revision and exact statement targets. The
+answer reconstruction still reads the lesson alone. Narration and review
+receive the whole brief, its original excerpts and the `claim_support`
+table. For each utterance, `fact_ids` cites ordinary facts and
+`claim_locations` cites statements that rely on additional sources.
+Each additional citation applies only to its named statement.
+
+The resulting `StoryCues/2` carries both sets of references. The audit
+reconstructs the ledger and checks the final against the acceptance
+receipt. A `BriefBundle/1` retains the ordinary `StoryCues/1` format.
+The renderer and legacy repair path withhold v2 input. Live generation
+requires independent qualification and a compatible runtime.
+
 ## Duration
 
 The estimate uses the declared speaking rate (default 150 words per minute)

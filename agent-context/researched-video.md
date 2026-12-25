@@ -1,5 +1,38 @@
 # Researched video staging
 
+## 2026-12-25 — Statement citations at the brief boundary
+
+At `06e5af9`, removing all nine local links or staling their target
+hashes in five unsealed controls left both the intake evidence packet
+and spoken review packet identical. Only the bundle hash changed in
+the ledger. A synthetic rain gauge reproduced the loss: `brief-intake`
+reached the deliberately unavailable runtime with a stale citation.
+
+With Brief Generator `24e70ce`, bind the exact target in `BriefBundle/2`
+and permit references to it separately from facts. All 33 prospective
+controls reconstructed. The nine links reached the narration and review
+packets and the projected ledger with the original fact permissions.
+All nine stale copies failed. Using a one-sentence placeholder script
+and the 1214 tokenizer, the five fact prompts took 3,380–6,851 tokens,
+and narration 3,036–6,509. Measure full requests before live use.
+
+Two counterexamples required tighter checks. A fact related to an
+example could supply its locally sourced 12 mm even without the example
+citation. An accepted spoken review could ignore an utterance's only
+statement citation. The example and transfer now expose their ordinary
+sentences to the existing numeric check; the linked sentences need their
+own references. An acceptance must account for each cited statement.
+
+A full scripted round then failed with `KeyError: 'beats'`. Reproduced
+on `06e5af9` with ordinary fact references: the caller reversed the
+script and cues. Naming both arguments fixed the call. The round now
+writes `StoryCues/2`; audit rejects a changed utterance or ledger. The
+legacy `storygen.py brief-intake` and `run` commands stop with
+`unsupported_brief_version` for both valid and stale v2 inputs. A v1
+control still reaches runtime selection. Tests: 118 passed. Zero model
+or rendering calls. Live use awaits the reviewer gate and compatible
+runtime; these checks confer no qualification credit.
+
 ## 2026-12-06 — Run the handoff from the gate receipts
 
 The cohort runner binds the passed 35-bundle gate to the active tandem
