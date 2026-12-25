@@ -84,6 +84,7 @@ class SavedBriefQualificationTests(unittest.TestCase):
                    frozen_research):
             self.assertEqual(previous, original)
             self.assertTrue(frozen_research)
+            self.assertEqual(q.claim(out / "repair-ledger.sqlite3", str(out.resolve()), "revise", 1), 1)
             self.assertEqual(candidate_reviewer(out, call, {}, repaired["brief"], "02"), [])
             return repaired
 
@@ -103,6 +104,13 @@ class SavedBriefQualificationTests(unittest.TestCase):
             self.assertEqual(result["first_pass"], "reject")
             self.assertEqual(result["status"], "accepted")
             self.assertTrue(result["repaired"])
+            self.assertEqual(len(result["repair_history"]), 1)
+            self.assertEqual(q.story_budget(out, out / "story", q.digest(repaired)), result["repair_budget"])
+            self.assertEqual(saved_briefs.review_topic(out, call, source, qualification, "example",
+                                                      profile="scoped"), result)
+            Path(result["repair_budget"]["ledger"]).unlink()
+            with self.assertRaisesRegex(ValueError, "prior tickets"):
+                saved_briefs.review_topic(out, call, source, qualification, "example", profile="scoped")
             self.assertEqual(q.read(out / "original.json"), original)
             self.assertEqual(q.read(out / "bundle.json"), repaired)
 

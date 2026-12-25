@@ -478,6 +478,23 @@ def presentation_content(content):
     return {**{key: content[key] for key in fields}, "teaching_order": teaching_order}
 
 
+def story_budget(directory, out, bundle_sha256):
+    """A saved approval continues its web job, including tickets spent before an intake return."""
+    from briefgen.repair_budget import repair_settings, verify_budget
+
+    approval = directory / "terminal.json"
+    if not approval.exists():
+        if (directory / "repair-budget.json").exists() or (directory / "repair-ledger.sqlite3").exists():
+            raise ValueError("the shared job has no saved approval")
+        return repair_settings(out)
+    receipt = read(approval)
+    if receipt.get("status") != "accepted" or receipt.get("bundle_sha256") != bundle_sha256:
+        raise ValueError("saved approval differs from the supplied brief")
+    budget = repair_settings(directory)
+    verify_budget(budget, receipt)
+    return budget
+
+
 def spend_repair(ledger, stage, operation, revision):
     if ledger is not None:
         from briefgen.repair_budget import claim
@@ -693,6 +710,8 @@ def inspect_brief(args):
     try:
         verify_snapshots(bundle["evidence"], args.input.parent / "retrieval")
         packet = evidence_packet(bundle)
+        if bundle.get("workflow") == "semantic-web-v1":
+            story_budget(args.input.parent, args.out, state["bundle_sha256"])
         reconsideration = args.input.parent / "reconsideration.json"
         if reconsideration.is_file():
             dispute = read(reconsideration)
@@ -998,13 +1017,15 @@ def run(args):
     elif os.getenv("RESEARCHED_SHAPE_BOUNDS") == "1":
         configuration["shapes_geometry"] = "bounding-box-v1"
     ledger = None
-    if (os.getenv("RESEARCHED_SHARED_REPAIR_BUDGET") == "1" or "BRIEFGEN_REPAIR_LEDGER" in os.environ
+    web = not is_request and incoming.get("workflow") == "semantic-web-v1"
+    if (web or os.getenv("RESEARCHED_SHARED_REPAIR_BUDGET") == "1" or "BRIEFGEN_REPAIR_LEDGER" in os.environ
             or "BRIEFGEN_REPAIR_LIMIT" in os.environ):
-        from briefgen.repair_budget import ENVIRONMENT_KEY, repair_limit
+        from briefgen.repair_budget import repair_settings, ticket_history, verify_budget
 
-        ledger = Path(os.environ.get(ENVIRONMENT_KEY, out / "repair-ledger.sqlite3")).resolve()
+        settings = story_budget(args.input.parent, out, state["input_sha256"]) if web else repair_settings(out)
+        ledger = Path(settings["ledger"])
         configuration["repair_budget"] = "shared-content-v1"
-        configuration["repair_limit"] = repair_limit()
+        configuration["repair_limit"] = settings["limit"]
         configuration["repair_ledger"] = str(ledger)
         if os.getenv("RESEARCHED_DELIVERED_BRIEF_RETURN") == "1":
             configuration["delivered_brief_return"] = "v1"
@@ -1013,9 +1034,18 @@ def run(args):
         raise ValueError("workflow configuration changed; use a new run directory")
     save(config_path, configuration)
     state["configuration_sha256"] = digest(configuration)
+
+    def resume(path):
+        saved = read(path)
+        if (saved.get("input_sha256") != state["input_sha256"]
+                or saved.get("configuration_sha256") != state["configuration_sha256"]):
+            raise ValueError("request or workflow changed; use a new run directory")
+        if ledger is not None:
+            verify_budget(settings, saved)
+        return saved
+
     if final.exists():
-        if read(final)["input_sha256"] != state["input_sha256"]:
-            raise ValueError("request changed; use a new run directory")
+        resume(final)
         print(final.read_text(), end="")
         return
     environment = {**os.environ}
@@ -1030,7 +1060,7 @@ def run(args):
     for attempt in (1, 2):
         stage = out if attempt == 1 else out / "upstream-repair"
         if attempt == 1 and first.exists():
-            state = read(first)
+            state = resume(first)
         else:
             previous = state.get("findings", [])
             state = {**base, "attempt": attempt, "path": str(stage)}
@@ -1096,6 +1126,8 @@ def run(args):
                 else:
                     bundle = incoming
                 packet = evidence_packet(bundle)
+                if web:
+                    verify_snapshots(bundle["evidence"], args.input.parent / "retrieval")
                 save(stage / "input-bundle.json", bundle)
                 produce(stage_args, Calls(stage, args.runtime, model, args.lease), packet, bundle, stage, state, ledger)
             except Stop as error:
@@ -1108,6 +1140,8 @@ def run(args):
             except (ValueError, RuntimeError, OSError, KeyError, URLError, subprocess.SubprocessError) as error:
                 state.update(reason=str(error), render_submitted=(stage / "submission.json").exists())
             state["attempt_wall_seconds"] = round(time.monotonic()-started, 3)
+            if ledger is not None:
+                state.update(repair_budget=settings, repair_history=ticket_history(settings))
             if attempt == 1:
                 save(first, state)
         if state["status"] != "brief_repair_required" or not is_request:

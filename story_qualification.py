@@ -34,8 +34,8 @@ from briefgen.contracts import (
     verify_teaching_order,
 )
 from briefgen.runtime import Calls, sha
-from briefgen.repair_budget import ENVIRONMENT_KEY, LIMIT, claim, repair_limit
-from researched_story import observed_arithmetic, validate_cue_sequence
+from briefgen.repair_budget import LIMIT, claim, repair_limit, ticket_history, verify_budget
+from researched_story import observed_arithmetic, story_budget, validate_cue_sequence
 
 HOME = Path.home()
 ROOT = Path(__file__).resolve().parent
@@ -890,25 +890,6 @@ def route(findings, call, out, ledger, revision):
     return narration, cues
 
 
-def repair_settings(out):
-    path = Path(os.environ.get(ENVIRONMENT_KEY, out / "repair-ledger.sqlite3")).resolve()
-    return {"limit": repair_limit(), "ledger": str(path)}
-
-
-def story_budget(directory, out, bundle_sha256):
-    """A saved approval continues the same job; a standalone qualification starts its own."""
-    approval = directory / "terminal.json"
-    if not approval.exists():
-        return repair_settings(out)
-    receipt = read(approval)
-    budget = repair_settings(directory)
-    if (receipt.get("status") != "accepted" or receipt.get("bundle_sha256") != bundle_sha256
-            or receipt.get("repair_budget") != budget
-            or receipt.get("repaired") and not Path(budget["ledger"]).is_file()):
-        raise ValueError("saved approval or shared repair budget changed")
-    return budget
-
-
 def topic_configuration(call, args, directory, out, topic, ledger):
     if not 0 <= args.repair_rounds <= MAX_REPAIRS:
         raise ValueError(f"repair rounds must be 0..{MAX_REPAIRS}")
@@ -942,6 +923,19 @@ def run_topic(call, args, directory, out, topic):
     config_path = out / "configuration.json"
     if config_path.exists() and read(config_path) != configuration:
         raise ValueError("story qualification configuration changed; use a new run directory")
+    terminal = out / "terminal-outcome.json"
+    if terminal.exists():
+        state = read(terminal)
+        verify_budget(configuration["repair_budget"], state)
+        if (not config_path.is_file() or state.get("configuration_sha256") != digest(configuration)
+                or state.get("bundle_sha256") != ledger["bundle_sha256"]):
+            raise ValueError(f"{topic}: cannot resume with a different bundle or story configuration")
+        if state.get("status") == "accepted":
+            story = read(out / "final.json")
+            findings, _ = audit_checks(story, ledger, duration, final=True, expected_sha256=state["final_sha256"])
+            if findings:
+                raise ValueError(f"{topic}: accepted story no longer matches its review")
+        return state
     save(config_path, configuration)
     state = {"status": "withheld", "topic": topic, "bundle_sha256": ledger["bundle_sha256"],
              "brief_sha256": ledger["brief_sha256"],
@@ -1088,7 +1082,9 @@ def run_topic(call, args, directory, out, topic):
                                   "signature": signature,
                                   "duration": None if estimate is None else
                                   {**duration, "estimated_seconds": estimate, "words": words}})
-    save(out / "terminal-outcome.json", state)
+    state.update(repair_budget=configuration["repair_budget"],
+                 repair_history=ticket_history(configuration["repair_budget"]))
+    save(terminal, state)
     return state
 
 
@@ -1152,6 +1148,12 @@ def qualify_command(args):
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
     directory = args.bundle if args.bundle.is_dir() else args.bundle.parent
+    if not args.bundle.is_dir() and args.bundle.resolve() != (directory / "bundle.json").resolve():
+        raise ValueError("supply the brief directory or its bundle.json")
+    budget = story_budget(directory, out, digest(read(directory / "bundle.json")))
+    terminal = out / "terminal-outcome.json"
+    if terminal.exists():
+        verify_budget(budget, read(terminal))
     with Calls.for_tandem(out, args.tandem_root, args.lease).tandem(args.tandem_root) as call:
         topic_call = clone_call(call, out)
         try:
@@ -1162,7 +1164,8 @@ def qualify_command(args):
         except Exception as error:
             state = {"status": "infrastructure_error", "reason": str(error), "diagnosis": "pipeline",
                      "render_submitted": False, "delivery_authorized": False}
-            save(out / "terminal-outcome.json", state)
+            if not terminal.exists():
+                save(terminal, state)
     print(json.dumps(state, ensure_ascii=False))
 
 
@@ -1191,30 +1194,16 @@ def benchmark_command(args):
                 continue
             topic_out = out / topic
             terminal = topic_out / "terminal-outcome.json"
-            if terminal.exists():
-                state = read(terminal)
-                directory = args.root / relative
-                ledger = build_ledger(read(directory / "bundle.json"), directory)
-                expected = topic_configuration(call, args, directory, topic_out, topic, ledger)
-                if (state.get("configuration_sha256") != digest(expected)
-                        or read(topic_out / "configuration.json") != expected
-                        or state.get("bundle_sha256") != ledger["bundle_sha256"]):
-                    raise ValueError(f"{topic}: cannot resume with a different bundle or story configuration")
-                if state.get("status") == "accepted":
-                    story = read(topic_out / "final.json")
-                    findings, _ = audit_checks(story, ledger, expected["duration"], final=True,
-                                               expected_sha256=state["final_sha256"])
-                    if findings:
-                        raise ValueError(f"{topic}: accepted story no longer matches its review")
-            else:
-                topic_call = clone_call(call, topic_out)
-                try:
-                    state = run_topic(topic_call, args, args.root / relative, topic_out, topic)
-                except Exception as error:
-                    topic_out.mkdir(parents=True, exist_ok=True)
-                    state = {"status": "infrastructure_error", "topic": topic,
-                             "reason": str(error), "diagnosis": "pipeline"}
-                    save(terminal, state)
+            topic_call = clone_call(call, topic_out)
+            try:
+                state = run_topic(topic_call, args, args.root / relative, topic_out, topic)
+            except Exception as error:
+                if terminal.exists():
+                    raise
+                topic_out.mkdir(parents=True, exist_ok=True)
+                state = {"status": "infrastructure_error", "topic": topic,
+                         "reason": str(error), "diagnosis": "pipeline"}
+                save(terminal, state)
             summary[topic] = {"status": state.get("status"), "diagnosis": state.get("diagnosis"),
                               "final_sha256": state.get("final_sha256"),
                               "findings": len(state.get("findings", [])),

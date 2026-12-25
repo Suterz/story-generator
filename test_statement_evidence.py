@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 try:
     import story_qualification as q
+    from briefgen.repair_budget import ENVIRONMENT_KEY, bind_budget, ticket_history
     from briefgen.review_bundle import evaluate
     from researched_story import Stop, evidence_packet
     from scripts.research_benchmark import make_bundle
@@ -197,6 +198,7 @@ class StatementEvidenceTests(unittest.TestCase):
         self.assertEqual(story["ledger"]["claim_support"], self.ledger["claim_support"])
         self.assertEqual(story["script"][2]["claim_locations"], [LOCATION])
         self.assertEqual(story["schema_version"], "StoryCues/2")
+        self.assertEqual(q.run_topic(call, args, self.folder, out, "gauge"), result)
 
         def findings():
             return q.audit_checks(story, self.ledger, story["duration"], final=True,
@@ -205,6 +207,10 @@ class StatementEvidenceTests(unittest.TestCase):
         self.assertFalse(findings())
         story["script"][2]["claim_locations"] = []
         self.assertEqual({r["kind"] for r in findings()}, {"fidelity", "numeric"})
+        q.save(out / "final.json", story)
+        with self.assertRaisesRegex(ValueError, "no longer matches"):
+            q.run_topic(call, args, self.folder, out, "gauge")
+        self.assertEqual(q.read(out / "terminal-outcome.json"), result)
 
     def test_schemas_do_not_leak_between_versions(self):
         schema = q.bound_narration_schema(self.ledger["facts"], self.ledger["claim_support"])
@@ -234,7 +240,7 @@ class StatementEvidenceTests(unittest.TestCase):
 
     def test_spent_external_brief_ticket_stops_story_rewrites(self):
         ledger = self.folder.parent / "job.sqlite3"
-        with patch.dict(os.environ, {q.ENVIRONMENT_KEY: str(ledger), "BRIEFGEN_REPAIR_LIMIT": "1"}):
+        with patch.dict(os.environ, {ENVIRONMENT_KEY: str(ledger), "BRIEFGEN_REPAIR_LIMIT": "1"}):
             self.assertEqual(q.claim(ledger, "brief", "edit", 2), 1)
             result, names = self.short_story(self.folder.parent / "out")
             self.assertEqual(names, ["author-narration-01"])
@@ -245,30 +251,63 @@ class StatementEvidenceTests(unittest.TestCase):
     def test_saved_brief_continues_with_only_one_ticket_and_resume_is_idempotent(self):
         out = self.folder.parent / "story"
         with patch.dict(os.environ, {"BRIEFGEN_REPAIR_LIMIT": "3"}):
-            os.environ.pop(q.ENVIRONMENT_KEY, None)
-            settings = q.repair_settings(self.folder)
+            os.environ.pop(ENVIRONMENT_KEY, None)
+            settings = bind_budget(self.folder)
             ledger = Path(settings["ledger"])
             for i in range(1, 3):
                 self.assertEqual(q.claim(ledger, "brief", "edit", i+1), i)
             q.save(self.folder / "terminal.json", {"status": "accepted", "bundle_sha256": q.digest(self.bundle),
-                                                    "repair_budget": settings, "repaired": True})
-            for _ in range(2):
-                result, names = self.short_story(out)
-                self.assertEqual(names, ["author-narration-01", "author-narration-02"])
-                self.assertEqual(result["repair_tickets"], [{"attempt": 2, "ticket": 3}])
-                self.assertEqual(result["status"], "repair_budget_exhausted")
+                                                    "repair_budget": settings, "repaired": True,
+                                                    "repair_history": ticket_history(settings)})
+            result, names = self.short_story(out)
+            self.assertEqual(names, ["author-narration-01", "author-narration-02"])
+            self.assertEqual(result["repair_tickets"], [{"attempt": 2, "ticket": 3}])
+            self.assertEqual(result["status"], "repair_budget_exhausted")
+            self.assertEqual(self.short_story(out), (result, []))
             self.assertIsNone(q.claim(ledger, "story", "extra", 3))
-            with patch.dict(os.environ, {q.ENVIRONMENT_KEY: str(out / "other.sqlite3")}):
+            with patch.dict(os.environ, {ENVIRONMENT_KEY: str(out / "other.sqlite3")}):
                 with self.assertRaisesRegex(ValueError, "shared repair budget"):
                     self.short_story(out)
             ledger.unlink()
             with self.assertRaisesRegex(ValueError, "shared repair budget"):
                 self.short_story(out)
+            for i in (1, 2):
+                q.claim(ledger, "brief", "edit", i+1)
+            with self.assertRaisesRegex(ValueError, "prior tickets"):
+                self.short_story(out)
+            self.assertEqual(q.read(out / "terminal-outcome.json"), result)
+
+    def test_intake_return_inherits_the_original_ledger_and_checks_tickets(self):
+        root = self.folder.parent
+        with patch.dict(os.environ, {"BRIEFGEN_REPAIR_LIMIT": "1"}):
+            os.environ.pop(ENVIRONMENT_KEY, None)
+            settings = bind_budget(root)
+            ledger = Path(settings["ledger"])
+            q.claim(ledger, "brief", "repair", 2)
+            receipt = {"status": "accepted", "bundle_sha256": q.digest(self.bundle),
+                       "repair_budget": settings, "repair_history": ticket_history(settings)}
+            q.save(root / "terminal.json", receipt)
+            bind_budget(self.folder, source=root, returning=True)
+            with self.assertRaisesRegex(ValueError, "no saved approval"):
+                self.short_story(root / "no-approval")
+            q.save(self.folder / "terminal.json", receipt)
+            result, names = self.short_story(root / "story")
+            self.assertEqual(result["repair_budget"], settings)
+            self.assertEqual(result["repair_history"], receipt["repair_history"])
+            self.assertEqual(result["status"], "repair_budget_exhausted")
+            self.assertEqual(names, ["author-narration-01"])
+            ledger.unlink()
+            q.claim(ledger, "unrelated", "edit", 2)
+            with patch.object(q.Calls, "for_tandem") as server:
+                args = q.parser().parse_args(["qualify", str(self.folder), "--out", str(root / "new-story")])
+                with self.assertRaisesRegex(ValueError, "prior tickets"):
+                    q.qualify_command(args)
+                server.assert_not_called()
 
     def test_lower_limits_bound_the_number_of_story_revisions(self):
         for n in (0, 1, 3):
             with patch.dict(os.environ, {"BRIEFGEN_REPAIR_LIMIT": str(n)}):
-                os.environ.pop(q.ENVIRONMENT_KEY, None)
+                os.environ.pop(ENVIRONMENT_KEY, None)
                 result, names = self.short_story(self.folder.parent / f"case-{n}")
                 self.assertEqual(len(names), n+1)
                 self.assertEqual(result["status"], "withheld")

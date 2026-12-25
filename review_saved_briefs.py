@@ -6,12 +6,12 @@ from pathlib import Path
 from briefgen import semantic
 from briefgen.contracts import check_brief, digest, read, save, verify_snapshots
 from briefgen.educational_quality import ACTIVE_SHA, check_bundle, check_manifest, evaluation_policy, expected_decision
-from briefgen.repair_budget import repair_limit
+from briefgen.repair_budget import bind_budget, repair_limit, ticket_history, verify_budget
 from briefgen.reviewer_v8 import review_bundle, reviewer_fingerprint
 from briefgen.runtime import Calls
 from story_qualification import Stop as IntakeStop
 from story_qualification import (
-    audit_command, benchmark_command, build_ledger, clone_call, intake, parser as story_parser, repair_settings,
+    audit_command, benchmark_command, build_ledger, clone_call, intake, parser as story_parser,
 )
 
 
@@ -53,11 +53,12 @@ def review_topic(out, call, directory, qualification, topic, *, profile):
     if original_hash != qualification["bundle_sha256"]:
         raise ValueError("the frozen brief changed after the gate")
     state = {"topic": topic, "original_sha256": original_hash, "model": call.identity,
-             "review_profile": profile, "repair_budget": repair_settings(out),
+             "review_profile": profile, "repair_budget": bind_budget(out),
              "qualification_sha256": digest(qualification)}
     terminal = out / "terminal.json"
     if terminal.exists():
         saved = read(terminal)
+        verify_budget(state["repair_budget"], saved)
         if any(saved[key] != value for key, value in state.items()):
             raise ValueError("saved-brief receipt does not match this run")
         if saved["status"] == "accepted" and digest(read(out / "bundle.json")) != saved["bundle_sha256"]:
@@ -106,6 +107,8 @@ def review_topic(out, call, directory, qualification, topic, *, profile):
         state.update(status=error.status, reason=str(error))
     except (ValueError, RuntimeError) as error:
         state.update(status="pipeline_error", reason=str(error))
+    state["repair_history"] = ticket_history(state["repair_budget"])
+    verify_budget(state["repair_budget"], state)
     save(terminal, state)
     return state
 

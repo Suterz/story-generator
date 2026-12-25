@@ -1,5 +1,23 @@
 # Researched video staging
 
+## 2026-12-25 — Continue an intake return on the original ledger
+
+At 23:00 UTC `ebfda34` refused a valid returned approval whose repair
+ledger lived in its parent stage. It also accepted a different ticket in
+a replacement database at the expected path. The story reader derived
+the path from the current directory and checked only for a file.
+
+Use Brief Generator `2343e3d` to read the saved setting and verify the
+ticket history at approval, story intake and resume. A scripted public
+web job reviewed a rain-gauge brief, handled a return, spent one ticket
+and reviewed its revision. All three entry points (`qualify`, `run`,
+`brief-intake`) reached deliberately unavailable models with the inherited
+ledger. All three refused the substituted ticket. On a copy of topic 08,
+removing a subsequent spend blocked `run` resume and preserved the first
+receipt. Completed story qualification now rechecks the saved result
+without authoring again. A changed final or missing story ticket blocks
+resume. Tests: 123 passed. No live inference, rendering or gate credit.
+
 ## 2026-12-25 — Require the active historical manifest
 
 The saved-brief runner counted 35 labels, demanded 30 approvals and

@@ -33,11 +33,17 @@ Saved approvals carry their own ledger path and limit into story intake.
 `BRIEFGEN_REPAIR_LEDGER` names an existing job's shared ledger. Keep the
 same settings on resume. An explicit ledger applies to the whole invocation;
 leave it unset for independent per-topic budgets in a cohort.
+Each stage checks the ordered tickets recorded by its predecessor. Further
+repairs can extend the history. A changed or missing ticket blocks the job.
+Supply a fresh reviewed approval when working from older saved briefs
+whose receipts lack a budget. Resuming a completed topic verifies its
+receipt and any accepted story without repeating the authoring calls.
 
 ## Experimental statement citations
 
 This branch requires the companion Brief Generator with the statement
-reader (`24e70ce` or compatible). With a `BriefBundle/2`, intake validates
+reader and shared ticket history (`2343e3d` or compatible).
+With a `BriefBundle/2`, intake validates
 the source snapshots, brief revision and exact statement targets. The
 answer reconstruction still reads the lesson alone. Narration and review
 receive the whole brief, its original excerpts and the `claim_support`
