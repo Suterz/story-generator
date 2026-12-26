@@ -384,6 +384,40 @@ class PacketEvidenceTests(unittest.TestCase):
         self.assertFalse(ledger.exists())
         self.assertFalse((self.out / "final.json").exists())
 
+    def test_damaged_trial_history_stops_before_story_runtime_selection(self):
+        for change in ({"ticket": 2}, {"ticket": None}, {"ticket": True}, {"response_id": "different"}):
+            report = deepcopy(self.report)
+            report["history"][0].update(change)
+            q.save(self.directory / "outcome.json", report)
+            q.save(self.directory / "bundle.json", dict(self.document, outcome_sha256=q.digest(report)))
+            with self.subTest(change=change), patch.object(q.Calls, "for_tandem") as model, \
+                    self.assertRaises(ValueError):
+                q.qualify_command(self.args())
+            model.assert_not_called()
+
+    def test_failed_story_revision_keeps_its_charge_and_resumes_without_a_new_call(self):
+        wrong = deepcopy(self.narration)
+        wrong["script"][-1]["text"] = "At noon the gauge showed 85 mm of rain."
+        names = []
+
+        def call(name, *args):
+            names.append(name)
+            if name.startswith("author-narration-02"):
+                raise RuntimeError("second authoring call failed")
+            return {"intake-answer": {"answer": READING, "gap": None},
+                    "intake-complete": {"status": "complete", "reason": "A noon reading."},
+                    "author-narration-01": wrong}[name]
+
+        call.identity = {"fixture": True}
+        state = q.run_topic(call, self.args(), self.directory, self.out, "review")
+        self.assertEqual(state["status"], "infrastructure_error")
+        self.assertEqual(len(state["attempts"]), 1)
+        self.assertEqual(state["repair_tickets"], [{"attempt": 2, "ticket": 2}])
+        self.assertEqual(q.run_topic(call, self.args(), self.directory, self.out, "review"), state)
+        self.assertEqual(names, ["intake-answer", "intake-complete", "author-narration-01",
+                                 "author-narration-02", "author-narration-02-retry1"])
+        self.assertIsNone(q.claim(Path(state["repair_budget"]["ledger"]), "next", "revision", 2))
+
     def test_qualification_resumes_without_calls_and_audits_provenance(self):
         beats = self.beats()
         wrong = deepcopy(self.narration)
@@ -427,11 +461,20 @@ class PacketEvidenceTests(unittest.TestCase):
         self.assertEqual(story["script"], self.script)
         for field, bad in (("delivery_authorized", True), ("render_submitted", True),
                            ("qualification_credit", 1), ("evidence_policy", "BriefBundle/1"),
-                           ("repair_history", []), ("repair_history", state["repair_history"][:1])):
+                           ("repair_history", []), ("repair_history", state["repair_history"][:1]),
+                           ("repair_tickets", []), ("repair_tickets", [{"attempt": 2, "ticket": 1}]),
+                           ("repair_tickets", [{"attempt": 3, "ticket": 2}]),
+                           ("attempts", []), ("attempts", state["attempts"][1:])):
             q.save(self.out / "terminal-outcome.json", {**state, field: bad})
             with patch.object(q.Calls, "for_tandem") as runtime, self.assertRaises(ValueError):
                 q.qualify_command(self.args())
             runtime.assert_not_called()
+        truncated = dict(state, attempts=[dict(state["attempts"][-1], attempt=1)], repair_tickets=[],
+                         repair_history=state["repair_history"][:1])
+        q.save(self.out / "terminal-outcome.json", truncated)
+        with patch.object(q.Calls, "for_tandem") as runtime, self.assertRaisesRegex(ValueError, "accepted attempt"):
+            q.qualify_command(self.args())
+        runtime.assert_not_called()
         q.save(self.out / "terminal-outcome.json", state)
 
         def audit(name, skill, packet, schema, limit):
@@ -452,6 +495,13 @@ class PacketEvidenceTests(unittest.TestCase):
         self.assertEqual(record["audit"], "accept", record)
         self.assertEqual(record["qualification_credit"], 0)
         self.assertEqual(record["deterministic"], [])
+        path = self.out / "attempt-02.json"
+        decision = q.read(path)
+        q.save(path, dict(decision, repair_sha256="0" * 64))
+        with patch.object(q.Calls, "for_tandem", return_value=server), self.assertRaisesRegex(
+                ValueError, "accepted attempt"):
+            q.audit_command(args)
+        q.save(path, decision)
         for field in ("evidence_policy", "passage_locations", "source_records", "material", "content", "evidence"):
             changed = deepcopy(story)
             del changed["ledger"][field]

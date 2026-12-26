@@ -1036,17 +1036,38 @@ def story_version(ledger):
     return "StoryCues/2" if "claim_support" in ledger else "StoryCues/1"
 
 
-def verify_story_budget(budget, state, ledger):
-    verify_budget(budget, state)
-    if "evidence_policy" in ledger:
-        previous = ledger["prior_tickets"]
-        if (state.get("evidence_policy") != ledger["evidence_policy"] or state.get("qualification_credit") != 0
-                or state.get("delivery_authorized") is not False or state.get("render_submitted") is not False
-                or state["repair_history"][:len(previous)] != previous):
-            raise ValueError("packet trial policy or prior tickets changed")
-    for row in state.get("repair_tickets", ()):
-        if not 1 <= row["ticket"] <= len(state["repair_history"]):
-            raise ValueError("a story repair ticket is missing from the receipt")
+def verify_story_budget(budget, state, ledger, out):
+    if "evidence_policy" not in ledger:
+        verify_budget(budget, state)
+        for row in state.get("repair_tickets", ()):
+            if not 1 <= row["ticket"] <= len(state["repair_history"]):
+                raise ValueError("a story repair ticket is missing from the receipt")
+        return
+
+    tickets, attempts = state.get("repair_tickets"), state.get("attempts")
+    for rows, start in ((tickets, 2), (attempts, 1)):
+        if not isinstance(rows, list) or any(
+                not isinstance(row, dict) or type(row.get("attempt")) is not int or row["attempt"] != n
+                for n, row in enumerate(rows, start)):
+            raise ValueError("invalid story repair or attempt sequence")
+    # A charged authoring call can fail before it produces a completed attempt.
+    if not len(tickets) <= len(attempts) <= len(tickets) + 1:
+        raise ValueError("a story repair ticket is missing from the receipt")
+    charges = [(r.get("ticket"), str(out.resolve()), "story_revision", r["attempt"]) for r in tickets]
+    verify_budget(budget, state, charges=charges)
+    previous = ledger["prior_tickets"]
+    if (state.get("evidence_policy") != ledger["evidence_policy"] or state.get("qualification_credit") != 0
+            or state.get("delivery_authorized") is not False or state.get("render_submitted") is not False
+            or state["repair_history"][:len(previous)] != previous):
+        raise ValueError("packet trial policy or prior tickets changed")
+    if state.get("status") == "accepted":
+        n = len(attempts)
+        path = out / f"attempt-{n:02d}.json"
+        decision = read(path) if path.is_file() else {}
+        if (n != len(tickets) + 1 or attempts[-1].get("status") != "accepted"
+                or decision.get("attempt") != n or decision.get("status") != "accepted"
+                or decision.get("repair_sha256") != digest([state["repair_history"], tickets])):
+            raise ValueError("story repair history differs from the accepted attempt")
 
 
 def run_topic(call, args, directory, out, topic):
@@ -1062,7 +1083,7 @@ def run_topic(call, args, directory, out, topic):
     terminal = out / "terminal-outcome.json"
     if terminal.exists():
         state = read(terminal)
-        verify_story_budget(budget, state, ledger)
+        verify_story_budget(budget, state, ledger, out)
         if (not config_path.is_file() or state.get("configuration_sha256") != digest(configuration)
                 or state.get("bundle_sha256") != ledger["bundle_sha256"]):
             raise ValueError(f"{topic}: cannot resume with a different bundle or story configuration")
@@ -1093,7 +1114,7 @@ def run_topic(call, args, directory, out, topic):
         last = None
         for attempt in range(1, rounds + 2):
             if attempt > 1:
-                verify_story_budget(budget, state, ledger)
+                verify_story_budget(budget, state, ledger, out)
                 ticket = claim(Path(budget["ledger"]), str(out.resolve()), "story_revision", attempt)
                 if ticket is None:
                     raise Stop("repair_budget_exhausted", "No shared content repairs remain.",
@@ -1174,9 +1195,11 @@ def run_topic(call, args, directory, out, topic):
                     item["status"] == "accept" for item in (fact_review, prose_review, cue_review))
                     else "repair",
             }
+            if "evidence_policy" in ledger:
+                decision["repair_sha256"] = digest([state["repair_history"], state["repair_tickets"]])
             save(out / f"attempt-{attempt:02d}.json", decision)
             if decision["status"] == "accepted":
-                verify_story_budget(budget, state, ledger)
+                verify_story_budget(budget, state, ledger, out)
                 state["attempts"].append({"attempt": attempt, "status": "accepted", "findings": []})
                 final = {
                     "schema_version": story_version(ledger),
@@ -1224,8 +1247,9 @@ def run_topic(call, args, directory, out, topic):
                                   "signature": signature,
                                   "duration": None if estimate is None else
                                   {**duration, "estimated_seconds": estimate, "words": words}})
-    verify_story_budget(budget, state, ledger)
-    state["repair_history"] = ticket_history(budget)
+    verify_story_budget(budget, state, ledger, out)
+    if "evidence_policy" not in ledger:
+        state["repair_history"] = ticket_history(budget)
     save(terminal, state)
     return state
 
@@ -1298,7 +1322,7 @@ def qualify_command(args):
     budget = trial["packet_budget"] if trial else story_budget(directory, out, digest(document))
     terminal = out / "terminal-outcome.json"
     if terminal.exists():
-        verify_story_budget(budget, read(terminal), trial or {})
+        verify_story_budget(budget, read(terminal), trial or {}, out)
     with Calls.for_tandem(out, args.tandem_root, args.lease).tandem(args.tandem_root) as call:
         topic_call = clone_call(call, out)
         try:
@@ -1416,7 +1440,9 @@ def audit_command(args):
             directory = args.root / summary[topic]["path"]
             ledger = build_ledger(bundle, directory)
             if "evidence_policy" in ledger:
-                verify_story_budget(ledger["packet_budget"], terminal, ledger)
+                verify_story_budget(ledger["packet_budget"], terminal, ledger, topic_out)
+                if (story_path == final) != (terminal.get("status") == "accepted"):
+                    raise ValueError("packet trial final and acceptance receipt disagree")
             duration = duration_budget(ledger["request"]["delivery"], configuration["speaking_rate_wpm"],
                                        configuration["min_seconds"], configuration["max_seconds"])
             deterministic, metrics = audit_checks(story, ledger, duration, final=story_path == final,

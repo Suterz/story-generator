@@ -60,9 +60,14 @@ requires independent qualification and a compatible runtime.
 ## Experimental whole-packet support
 
 `PacketEvidence/1` is a separate research handoff from Brief Generator
-`56fc382` or compatible. Keep the trial directory, including its review
-receipts, retrieval snapshots and original repair ledger. Only the
-renderer-free reader accepts this wrapper. It checks the final clearance
+`9ddd165` or compatible. Keep the trial directory, including its review
+receipts, retrieval snapshots and original repair ledger. Keep the story
+attempt records in their original job directory. Resume and audit verify
+each ticket against its recorded stage, operation and revision, and
+check the spending at acceptance. Reproduce older trials with their
+original checkouts.
+
+Only the renderer-free reader accepts this wrapper. It checks the final clearance
 against the reviewed revision before authoring. The production commands,
 saved approval planner and qualification benchmark refuse it.
 

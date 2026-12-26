@@ -1,5 +1,33 @@
 # Researched video staging
 
+## 2026-12-26 — Check which operation spent each packet repair
+
+At 07:40:37 UTC `5a57869` resumed a two-attempt accepted story after
+deleting the story ticket, borrowing the brief ticket, renumbering the
+attempt or shortening both ticket lists. The range check allowed all
+four. The story had used the second and last ticket to remove a card
+number from a rainfall observation.
+
+Prediction: checking the operation, directory and attempt against the
+ledger and recording the spending at the accepted attempt will let a
+later stage extend the history while detecting lost charges. Use Brief
+Generator `9ddd165` for the reservation and operation checks. Keep the
+legacy reader's interface. Semantic inputs and `StoryCues/3` are unchanged.
+
+All four changes now stop resume, as does changing both histories and
+relabeling the second attempt as the first. The public scripted
+qualification path still spends one brief and one story ticket, resumes
+without a call and passes a separate scripted audit. Damaged trial tickets
+stop before model selection. An altered history in the saved decision
+blocks audit. A failed authoring call and its one transport retry on the
+second attempt still spend just the one story ticket; resume preserves
+the failure and makes no call.
+
+All 65 cases of `integrated-packet-story-v3.json` reproduced, including
+896 prompts across both policies and the original negative controls.
+Case digest `e53166ec…466ad2d0`. Tests: 142 story and 434 brief.
+No live story generation or qualification credit.
+
 ## 2026-12-26 — Check which quantities the reviewer actually quotes
 
 At 07:26:54 UTC `c218e3b` cleared an utterance changing 12 mm of rain to
