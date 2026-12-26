@@ -130,6 +130,42 @@ class PacketEvidenceTests(unittest.TestCase):
             self.assertNotIn("claim_support", record)
         self.assertEqual(q.allowed_numbers(ledger, []), {"12"})
 
+    def test_acquisition_details_reach_story_authors_and_reviewers(self):
+        # Reuse the original caller's object. Its edits must not alter the first ledger.
+        previous = deepcopy(q.story_ledger(self.ledger))
+        original = self.document["reviewed_bundle"]
+        pack = original["evidence"]
+        src = pack["sources"][-1]
+        src.update(publisher="Hill archive", url="https://hill.example/gauge-95", retrieved_at="2026-06-02")
+        original["brief"]["evidence_sha256"] = q.digest(pack)
+        retrieval = self.root / "input/retrieval"
+        path = retrieval / f"r1-{src['id']}.json"
+        record = q.read(path)
+        record["result"].update(publisher=src["publisher"], page=src["url"], retrieved=src["retrieved_at"])
+        q.save(path, record)
+        expected = {src["id"]: {k: src[k] for k in ("publisher", "url", "retrieved_at")}}
+
+        def respond(label, inputs, schema, token):
+            self.assertEqual(json.loads(inputs[1]["content"])["web_sources"], expected)
+            answer = {"basis": "Use the noon gauge record.", "findings": [], "unresolved": []}
+            return dict(id=label, token=token, execution=True, final=json.dumps(answer))
+
+        out = self.root / "web"
+        trial(original, retrieval, out, respond, packet_evidence=True)
+        ledger = q.build_ledger(q.read(out / "bundle.json"), out)
+        state = {"intake": {"answer": READING}}
+        packets = [q.narration_packet(ledger, state, self.duration, []), q.fact_review_packet(ledger, self.narration),
+                   q.prose_review_packet(ledger, self.narration, state, self.duration, 40, 26),
+                   q.cue_review_packet(ledger, self.narration, {"beats": []}, self.duration)]
+        for packet in packets:
+            self.assertEqual(packet["web_sources"], expected)
+            self.assertEqual(packet["evidence_index"]["s2"]["source_id"], src["id"])
+            self.assertEqual(packet["evidence_index"]["s2"]["quote"], "Card 85. " + READING)
+        self.assertEqual(q.allowed_numbers(ledger, []), {"12"})
+        self.assertEqual(previous, q.story_ledger(self.ledger))
+        self.assertNotIn("web_sources", q.story_context(self.ledger))
+        self.assertNotIn("web_sources", q.story_context(q.build_ledger(original, out)))
+
     def test_spoken_numerals_use_the_reviewed_lesson_only(self):
         self.assertEqual(q.allowed_numbers(self.ledger, []), {"12"})
         self.assertEqual(q.check_narration(self.narration, self.ledger, self.duration)[0], [])

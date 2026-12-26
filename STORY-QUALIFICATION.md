@@ -60,7 +60,7 @@ requires independent qualification and a compatible runtime.
 ## Experimental whole-packet support
 
 `PacketEvidence/1` is a separate research handoff from Brief Generator
-`9ddd165` or compatible. Keep the trial directory, including its review
+`47d5a5e` or compatible. Keep the trial directory, including its review
 receipts, retrieval snapshots and original repair ledger. Keep the story
 attempt records in their original job directory. Resume and audit verify
 each ticket against its recorded stage, operation and revision, and
@@ -76,8 +76,10 @@ review identifies each claim by utterance and verbatim words and also
 checks the display title (`title` is reserved). It explains its basis
 and can request a specific correction. It receives
 the complete brief, original request with caller statuses, checked
-calculations and retained quotations. Draft links serve as hints.
-Preserve explicit attribution when the caller asks for it.
+calculations and retained quotations. The `source_id` of a web excerpt
+identifies its publisher, page and retrieval date in `web_sources`.
+The retrieval date records when the page was accessed. Draft links
+serve as hints. Preserve explicit attribution when the caller asks for it.
 
 Python limits numerals in the title, script and cue descriptions to
 values in the lesson and its calculations. The fact and cue reviews

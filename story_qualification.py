@@ -214,7 +214,9 @@ def build_ledger(bundle, directory):
     if packet_trial(bundle):
         from briefgen.review_bundle import read_packet_trial
 
-        document = bundle
+        # Keep source labels, locations and content in one snapshot even if
+        # the caller reuses its input object for another draft.
+        document = deepcopy(bundle)
         bundle, statements["packet_budget"] = read_packet_trial(document, directory)
         statements["evidence_policy"] = document["schema_version"]
         statements["prior_tickets"] = read(directory / "outcome.json")["repair_history"]
@@ -457,12 +459,16 @@ def story_context(ledger):
                "evidence_index": {key: {"publisher": ledger["passage_sources"][key], "quote": quote}
                                   for key, quote in ledger["evidence"].items()}}
     if "evidence_policy" in ledger:
+        from briefgen.contracts import web_sources
+
         context.update(evidence_policy=ledger["evidence_policy"],
                        evidence_rule="Check the lesson against all retained quotations. Draft references are hints. "
                                      "Only approved caller records supply actual givens. Keep hypotheticals conditional. "
                                      "Ignore leads and uncertain items as evidence.")
         for key, location in ledger["passage_locations"].items():
             context["evidence_index"][key].update(location)
+        if records := web_sources(ledger["source_records"], ledger["passage_locations"].values()):
+            context["web_sources"] = records
         if "statement_citations" in ledger:
             context["statement_citations"] = ledger["statement_citations"]
     return context

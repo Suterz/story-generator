@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 
-from analysis.integrated_packet_cost import TRANSPORT, bound_actions
+from analysis.integrated_packet_cost import TRANSPORT, TRANSPORT_FILE, bound_actions
 from analysis.integrated_packet_transport import fixtures
 from analysis.integrated_revisions import fixture_answer
 from analysis.integrated_transport import fixture_input
@@ -59,6 +59,10 @@ def measure(ledger, tokenizer, tmp):
                 or packet.get("evidence_policy") != ledger.get("evidence_policy")
                 or packet.get("claim_support") != ledger.get("claim_support")):
             raise ValueError("changed teaching or support mode")
+        documents = {r["id"]: {k: r[k] for k in ("publisher", "url", "retrieved_at")}
+                     for r in ledger.get("source_records", []) if not r["url"].startswith("urn:")}
+        if packet.get("web_sources", {}) != documents:
+            raise ValueError("missing or altered source details")
         for key, quote in ledger["evidence"].items():
             entry = packet["evidence_index"][key]
             if (entry["quote"] != quote or entry["publisher"] != ledger["passage_sources"][key]
@@ -234,7 +238,7 @@ def changed_words(name, legacy, whole):
 def compare(archive, source, tokenizer):
     if ENVIRONMENT_KEY in os.environ:
         raise ValueError("use disposable jobs")
-    receipts = read(archive / "reports-1214/integrated-packet-transport-v1.json")
+    receipts = read(archive / "reports-1214" / TRANSPORT_FILE)
     if digest(receipts) != TRANSPORT:
         raise ValueError("different transport evidence")
     rows = {}

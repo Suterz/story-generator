@@ -1,5 +1,34 @@
 # Researched video staging
 
+## 2026-12-26 — Show the saved web record to the author and reviewers
+
+At 08:11:22 UTC the story ledger distinguished two saved field-log
+addresses and two retrieval dates. Neither difference reached narration
+or factual review. The two publisher labels were distinguishable. In
+each pair the lesson, source ID and original quotation were identical;
+the answer to a specific attribution question changed.
+
+Prediction: sharing the brief reviewer's directory by source ID makes
+each answer checkable while preserving numeral permissions and the
+native readers. Use Brief Generator `47d5a5e`. While constructing the
+controls, reusing the caller's object also changed the first ledger's
+source records and left its passage labels stale. Keep a separate copy
+of the verified packet for that ledger.
+
+All three differences now reach both reviewers and the source key in
+both brief presentations. The 231 web prompts in the seven-stage sizing
+test received the same source details. Every script, numerical check,
+scripted decision and repair, and every legacy prompt reproduced. The
+448 packet prompts cost 1,372,070 tokens (+27,331, still 1.47% below
+the bound trial). Largest: 7,796. Minimum spare: 784 at 12,288 with
+stage limits or 2,980 under the research profile. A scripted blanket
+clearance still accepts all three false credits. Correct semantic
+decisions and live runtime compatibility remain open.
+
+`reports-1214/integrated-packet-story-v4.json` (`a582fcc0…8d2bb639`)
+and `integrated-packet-directory-after-v2.json` (`b061b695…8eb19fe2`).
+143 story tests, 450 brief tests. No model call or qualification credit.
+
 ## 2026-12-26 — Check which operation spent each packet repair
 
 At 07:40:37 UTC `5a57869` resumed a two-attempt accepted story after
