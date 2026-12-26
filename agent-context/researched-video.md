@@ -1,5 +1,24 @@
 # Researched video staging
 
+## 2026-12-26 — Keep a rounded estimate distinct from an equality
+
+At 00:18:24 UTC, `4ea84cb` put `10^(1.44*2) = ≈758.6` in the origin,
+the fact review and the text used to verify an objection. All three
+rendered the calculation independently. Use the verified relation from
+Brief Generator `870d529` once and reuse that text. Leave the structured
+operands, expression and result intact.
+
+All 21 calculations in the 33 active originals reached all three views.
+Only the approximation changed. Using disposable inputs and fixed replies,
+`qualify` reached the fact review with `10^(1.44*2) ≈ 758.6` and the
+calendar's `365 + 1/4 - 1/100 + 1/400 = 365.2425`. Removing the exponent
+parentheses blocked the input before intake. The CLI reports an invalid
+import as `infrastructure_error`; the error names the calculation. The
+review was deliberately stopped at the packet. No inference, rendering
+or qualification. Tests: 124 passed. See `integrated-arithmetic-v1/`
+in the review archive, `story.json` (`d4d2e869…1e61b63a`) and
+`story-cli.json` (`86fbd539…7fb9303b`).
+
 ## 2026-12-25 — Continue an intake return on the original ledger
 
 At 23:00 UTC `ebfda34` refused a valid returned approval whose repair

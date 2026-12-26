@@ -23,6 +23,7 @@ from briefgen.contracts import (
     check_equation,
     choices,
     digest,
+    equation_text,
     index,
     obj,
     read,
@@ -221,7 +222,7 @@ def build_ledger(bundle, directory):
                          if row["status"] in {"approved", "hypothetical"}}
     calculations = index(content["derivations"])
     origins = {**{key: row["quote"] for key, row in passages.items()}, **approved_material,
-               **{key: f"{row['expression']} = {row['result']}" for key, row in calculations.items()}}
+               **{key: equation_text(row["expression"], row["result"]) for key, row in calculations.items()}}
     requirements = index(bundle["assignment"]["requirements"])
 
     findings = []
@@ -615,9 +616,8 @@ def fact_review_packet(ledger, narration):
     }
     evidence_index.update({key: {"publisher": "approved material", "quote": text}
                            for key, text in ledger["approved_material"].items()})
-    evidence_index.update({key: {"publisher": "derivation",
-                                 "quote": f"{row['expression']} = {row['result']}"}
-                           for key, row in ledger["calculations"].items()})
+    evidence_index.update({key: {"publisher": "derivation", "quote": ledger["origins"][key]}
+                           for key in ledger["calculations"]})
     return {
         "question": ledger["request"]["question"],
         "audience": ledger["request"]["audience"],
@@ -673,7 +673,7 @@ def brief_text(ledger):
                   content["conclusion"]["explanation"]])
     parts.extend(row["definition"] for row in content["terms"])
     parts.extend(row["description"] for row in content.get("visible_relationships", []))
-    parts.extend(f"{row['expression']} = {row['result']}" for row in ledger["derivations"])
+    parts.extend(ledger["origins"][row["id"]] for row in ledger["derivations"])
     if content["example"]:
         parts.extend(content["example"][key] for key in ("scenario", "assumptions", "result", "limits"))
     if content["transfer"]:

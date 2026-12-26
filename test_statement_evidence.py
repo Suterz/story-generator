@@ -45,6 +45,23 @@ class StatementEvidenceTests(unittest.TestCase):
             for i, text in enumerate(("Observers checked the gauge.", "A reading was logged at noon.", READING))]}
         self.duration = {"min_seconds": 1, "max_seconds": 75, "speaking_rate_wpm": 150}
 
+    def test_calculation_keeps_its_relation_in_spoken_review_and_text(self):
+        content = self.original["brief"]["content"]
+        content["derivations"] = [
+            {"id": "c1", "expression": "2^(1/2)", "result": "≈1.414", "operands": ["s1"]},
+            {"id": "c2", "expression": "2+3", "result": "5", "operands": ["s1"]},
+        ]
+        ledger = q.build_ledger(self.original, self.folder)
+        evidence = q.fact_review_packet(ledger, self.narration)["evidence_index"]
+        for key, line in (("c1", "2^(1/2) ≈ 1.414"), ("c2", "2+3 = 5")):
+            self.assertEqual(ledger["origins"][key], line)
+            self.assertEqual(evidence[key]["quote"], line)
+            self.assertIn(line, q.brief_text(ledger).splitlines())
+        self.assertEqual(q.story_ledger(ledger)["derivations"], content["derivations"])
+        content["derivations"][0]["expression"] = "2^1/2"
+        with self.assertRaisesRegex(ValueError, "single power"):
+            q.build_ledger(self.original, self.folder)
+
     def test_statement_support_is_available_only_on_the_bound_claim(self):
         ledger = self.ledger
         original = q.build_ledger(self.original, self.folder)
