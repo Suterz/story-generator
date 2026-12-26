@@ -1,5 +1,26 @@
 # Researched video staging
 
+## 2026-12-26 — Check the acquisition date on the public story path
+
+At 08:20 UTC `q8_integrated_web_story.py` used the historical box-plot
+brief with Brief Generator `47d5a5e` and Story Generator `0443f62`.
+Prediction: neither a page address nor a date of access should permit
+a novel measurement. Across 33 briefs the reader blocked 22 URL values
+and 99 date values absent from the reviewed lesson, counted once per
+field and brief. Four overlaps remained eligible through the lesson:
+4, 4.0 and two instances of 12. Their use still needs semantic review.
+
+`story_qualification qualify` sent “2026 individual observations” back
+for correction. The year was in the retrieval dates alone. The author
+received the objection, used one shared ticket and returned a 103-word
+script (estimated 41.7 s). Both web records and the two quotations
+reached narration, cue authoring, the three reviews and a separate
+`audit`. Resume made no additional calls. Altering the NIST credit to
+CDC after acceptance stopped resume before runtime selection.
+
+See `reports-1214/integrated-packet-web-story-v1.json` (`e54be8ea…cdfb9c5c`).
+All answers were scripted. No inference, media or qualification credit.
+
 ## 2026-12-26 — Show the saved web record to the author and reviewers
 
 At 08:11:22 UTC the story ledger distinguished two saved field-log
