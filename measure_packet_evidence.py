@@ -9,6 +9,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 
 from analysis.integrated_packet_cost import TRANSPORT, bound_actions
@@ -118,6 +119,56 @@ def check_extras(ledger):
     return {"source_only": sorted(sources - eligible), "caller_only": sorted(caller - eligible - sources)}
 
 
+def scripted_clearance(narration):
+    # An intentionally indiscriminate reviewer isolates the limits of structural checks.
+    lines = [{"id": "title", "text": narration["title"]}, *narration["script"]]
+    return {"claims": [{"utterance_id": line["id"], "quote": line["text"], "basis": "Scripted.",
+                        "verdict": "supported"} for line in lines], "findings": []}
+
+
+def quote_coverage(ledger):
+    narration, cues = teaching(ledger)
+    record = scripted_clearance(narration)
+    if q.check_fact_review(record, narration, ledger)["status"] != "accept":
+        raise ValueError("complete quotes should pass the structural check")
+    checks = [{"beat_id": row["id"], "cue_quote": row["phrase"], "description_quote": row["description"],
+               "relationship_ids": row["relationship_ids"], "verdict": "supported", "basis": "Scripted."}
+              for row in cues["beats"]]
+    coverage = [{"relationship_id": rid, "status": "covered", "basis": "Scripted.",
+                 "beat_ids": [b["id"] for b in cues["beats"] if rid in b["relationship_ids"]]}
+                for rid in ledger["relationships"]]
+    review = {"checks": checks, "coverage": coverage, "findings": []}
+    if q.check_cue_review(review, cues, narration, ledger)["status"] != "accept":
+        raise ValueError("complete cue quotes should pass the structural check")
+    results = {}
+    for field, reader, rows, key in (
+        ("claims", lambda: q.check_fact_review(record, narration, ledger), record["claims"], "quote"),
+        ("beats", lambda: q.check_cue_review(review, cues, narration, ledger), checks, "description_quote"),
+    ):
+        counted = Counter(lines=len(rows), numerals=0, numeric_lines=0, omission_rejected=0)
+        for row in rows:
+            text = row[key]
+            if not q.lesson_numerals(text):
+                continue
+            counted.update(numerals=len(q.LESSON_NUMBER.findall(text)), numeric_lines=1)
+            # Supply an exact, unambiguous quote elsewhere on this line.
+            fragment = next((s for s in re.findall(r"\b[A-Za-z]+\b", text) if q.packet_quote(s, text)), None)
+            if not fragment:
+                continue
+            row[key] = fragment
+            try:
+                reader()
+            except ValueError as error:
+                if "in a review quote" not in str(error):
+                    raise
+                counted["omission_rejected"] += 1
+            else:
+                raise ValueError("a partial quote silently cleared the quantity")
+            row[key] = text
+        results[field] = dict(counted)
+    return results
+
+
 # Section number in the script, optional alternate wording from the worked example
 # or transfer, exact change, and independent reason. These never reach a live author.
 CHANGES = {
@@ -159,6 +210,22 @@ def changed_words(name, legacy, whole):
             row[mode] = [issue["observation"] for issue in issues
                          if issue["location"] == "script/" + target["id"]]
         row["fact_request"] = digest(q.fact_review_packet(whole, scripts["packet"]))
+        if not row["packet"]:
+            narration = scripts["packet"]
+            approval = scripted_clearance(narration)
+            row["scripted_clearance"] = q.check_fact_review(approval, narration, whole)["status"]
+            if arm == "changed":
+                claim = next(c for c in approval["claims"] if c["utterance_id"] == target["id"])
+                claim.update(verdict="unsupported" if name == "transfer/19" else "contradicted", basis=reason)
+                result = q.check_fact_review(approval, narration, whole)
+                repairs, other = q.route(result["findings"], None, None, whole, 1)
+                revised = q.narration_packet(whole, {"intake": {"answer": sound}}, window, repairs)
+                issue, = revised["required_repairs"]
+                if (result["status"] != "reject" or other or issue["observation"] != reason
+                        or issue["location"] != "script/" + target["id"] or issue["quote"] != text
+                        or "fact_ids" in issue or revised["brief"] != whole["content"]):
+                    raise ValueError("the supplied objection did not reach the correct author")
+                row["scripted_objection"] = issue
     if probes["sound"]["packet"] or probes["sound"]["fact_request"] == probes["changed"]["fact_request"]:
         raise ValueError("the true example was refused or the changed claim disappeared")
     return probes
@@ -216,7 +283,7 @@ def compare(archive, source, tokenizer):
                 a, b = measure(legacy, tokenizer, tmp), measure(whole, tokenizer, tmp)
                 if a["article"] != b["article"] or a["duration"] != b["duration"]:
                     raise ValueError("script changed")
-                rows[name] = {"bound": a, "packet": b, **check_extras(whole),
+                rows[name] = {"bound": a, "packet": b, **check_extras(whole), "coverage": quote_coverage(whole),
                               "passages": len(whole["evidence"]), "calculations": len(whole["calculations"])}
                 if name in CHANGES:
                     rows[name]["probe"] = changed_words(name, legacy, whole)

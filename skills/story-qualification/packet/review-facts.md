@@ -1,4 +1,4 @@
-# Check every spoken claim
+# Check the title and every spoken claim
 
 Judge the words the audience will hear against the lesson and all the
 retained quotations together. The brief limits the scope of the story.
@@ -12,9 +12,10 @@ Check what each number measures, its units, the operands used in each
 calculation and whether the result was rounded. Check any spoken attribution
 against the named record.
 
-Cover every utterance, including transitions. Give each independent claim a
-short exact contiguous quote from its utterance, a concise basis explaining
-what establishes it or what is missing, and a verdict:
+Cover the display title (`utterance_id` = `title`) and every utterance,
+including transitions. For each claim, quote enough consecutive words to
+identify it uniquely in that line. Include every numeral with its units and
+role. Preserve case and punctuation. Give a concise basis and a verdict:
 
 - `supported` for a grounded statement at its stated strength, a sound
   teaching simplification, or a transition making no factual assertion;
@@ -22,7 +23,7 @@ what establishes it or what is missing, and a verdict:
 - `contradicted` when the evidence conflicts with the claim;
 - `out_of_scope` for an extension beyond the lesson or the evidence.
 
-For each defect give a finding at `script/<utterance_id>` with the offending
-words quoted exactly and a specific correction. If all claims are supported,
+For each defect give a finding at `title` or `script/<utterance_id>` with the
+same exact quote and a specific correction. If all claims are supported,
 return empty findings. Return the complete JSON review, including after any
 `contract_corrections`.

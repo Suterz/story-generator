@@ -156,9 +156,11 @@ class PacketEvidenceTests(unittest.TestCase):
             issues, _ = q.check_cues({"beats": beats}, self.narration, self.ledger, self.duration)
             self.assertEqual([row["location"] for row in issues], expected)
 
-    def review(self):
+    def review(self, narration=None):
+        narration = narration or self.narration
+        lines = [{"id": "title", "text": narration["title"]}, *narration["script"]]
         return {"claims": [{"utterance_id": u["id"], "quote": u["text"], "basis": "The record agrees.",
-                            "verdict": "supported"} for u in self.script], "findings": []}
+                            "verdict": "supported"} for u in lines], "findings": []}
 
     def test_spoken_review_retains_the_actual_objection_and_requires_coverage(self):
         def check(record):
@@ -173,7 +175,7 @@ class PacketEvidenceTests(unittest.TestCase):
             self.assertEqual((issue["location"], issue["quote"], issue["kind"]), ("script/u3", READING, verdict))
             self.assertEqual(issue["observation"], "Test objection.")
         for bad in ({"fact_ids": ["f2"]}, {"claim_locations": []}, {"quote": "At midnight."},
-                    {"quote": "12 Mm"}, {"basis": ""}):
+                    {"quote": "12 Mm"}, {"quote": "12 m"}, {"quote": "2 mm"}, {"basis": ""}):
             review = self.review()
             review["claims"][-1].update(bad)
             with self.assertRaises(ValueError):
@@ -182,6 +184,47 @@ class PacketEvidenceTests(unittest.TestCase):
         review["claims"].pop()
         with self.assertRaisesRegex(ValueError, "cover every"):
             check(review)
+
+    def test_clearance_covers_the_actual_title_and_every_numeral_occurrence(self):
+        def check(review):
+            return q.check_fact_review(review, self.narration, self.ledger)
+
+        self.narration["title"] = "At noon the gauge showed 12 m"
+        packet = q.fact_review_packet(self.ledger, self.narration)
+        self.assertEqual(packet["title"], self.narration["title"])
+        self.assertEqual(len(packet["script"]), 3)
+        record = self.review()
+        record["claims"].pop(0)
+        with self.assertRaisesRegex(ValueError, "title"):
+            check(record)
+        record = self.review()
+        record["claims"][0].update(quote="12 m", verdict="contradicted", basis="The card gives millimeters.")
+        result = check(record)
+        self.assertEqual(result["status"], "reject")
+        self.assertEqual([(item["location"], item["quote"]) for item in result["findings"]], [("title", "12 m")])
+        record["findings"] = [{"kind": "contradicted", "location": "title", "quote": "12 m",
+                               "observation": "Wrong unit.", "correction": "Give the observation as 12 mm."}]
+        self.assertEqual(check(record)["findings"], record["findings"])
+        self.narration["title"] = "A measurement at noon"
+        self.script[-1]["text"] = "At noon the gauge showed 12 mm. Enter 12 m."
+        for quote in ("At noon", "the gauge showed 12 mm", "Enter 12 m"):
+            record = self.review()
+            record["claims"][-1].update(quote=quote)
+            with self.assertRaisesRegex(ValueError, "u3.*12"):
+                check(record)
+        record["claims"][-1].update(verdict="contradicted", basis="The unit is mm.")
+        self.assertEqual(check(record)["status"], "reject")
+        self.script[-1]["text"] = "At noon the gauge showed 12 mm. Enter 12 mm."
+        record = self.review()
+        record["claims"][-1].update(quote="12 mm")
+        with self.assertRaisesRegex(ValueError, "unique"):
+            check(record)
+        record["claims"][-1].update(quote="At noon the gauge showed 12 mm.")
+        record["claims"].append({**record["claims"][-1], "quote": "Enter 12 mm."})
+        self.assertEqual(check(record)["status"], "accept")
+        self.script[-1]["id"] = "title"
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            q.check_narration(self.narration, self.ledger, self.duration)
 
     def test_two_objections_in_one_utterance_reach_the_repair_together(self):
         self.script[-1]["text"] = "Card 85 records rain. The gauge showed 21 mm."
@@ -241,8 +284,86 @@ class PacketEvidenceTests(unittest.TestCase):
 
     def beats(self):
         return [{"id": f"b{i}", "utterance_id": u["id"], "phrase": " ".join(u["text"].split()[:2]),
-                 "description": "Show the observation card.", "relationship_ids": [], "visual_kind": "shapes"}
+                  "description": "Show the observation card.", "relationship_ids": [], "visual_kind": "shapes"}
                 for i, u in enumerate(self.script, 1)]
+
+    def cue_review(self, beats):
+        return {"checks": [{"beat_id": b["id"], "cue_quote": b["phrase"], "description_quote": b["description"],
+                            "relationship_ids": [], "verdict": "supported", "basis": "Matches."}
+                           for b in beats], "coverage": [], "findings": []}
+
+    def prose_review(self, narration):
+        return {"coverage": [
+            {"requirement": k, "status": "covered" if k == "conclusion" else "not_applicable",
+             "quote": narration["script"][-1]["text"], "basis": "Fixture."} for k in q.COVERAGE_NAMES],
+            "claims": [{"location": "script/" + u["id"], "quote": u["text"], "verdict": "clear", "basis": "Clear."}
+                       for u in narration["script"]], "findings": []}
+
+    def test_cue_clearance_cannot_change_the_unit_or_skip_the_value(self):
+        beats = self.beats()
+        beats[-1]["description"] = "Show a measurement of 12 mm."
+        review = self.cue_review(beats)
+
+        def check():
+            return q.check_cue_review(review, {"beats": beats}, self.narration, self.ledger)
+
+        for quote in ("Show a measurement of 12 Mm.", "Show a measurement of 12 m", "Show a measurement", "2 mm"):
+            review["checks"][-1]["description_quote"] = quote
+            with self.assertRaises(ValueError):
+                check()
+        review["checks"][-1]["description_quote"] = "12 mm"
+        self.assertEqual(check()["status"], "accept")
+
+    def test_unit_objections_reach_the_author_with_source_context_and_fresh_checks(self):
+        # All digits occur in the lesson. Supply the two judgments; measure routing only.
+        wrong = deepcopy(self.narration)
+        wrong["title"] = "Recording 12 m"
+        wrong["script"][-1]["text"] = READING.replace("12 mm", "12 m")
+        self.assertFalse(q.check_narration(wrong, self.ledger, self.duration)[0])
+        rejected = self.review(wrong)
+        for i in (0, -1):
+            rejected["claims"][i].update(quote="12 m", verdict="contradicted", basis="The unit is mm.")
+        calls = []
+        beats = self.beats()
+
+        def call(name, skill, packet, schema, limit):
+            calls.append(name)
+            if name == "intake-answer":
+                return {"answer": READING, "gap": None}
+            if name == "intake-complete":
+                return {"status": "complete", "reason": "A noon reading."}
+            self.assertEqual(packet["request"], self.ledger["request"])
+            self.assertEqual(packet["evidence_index"]["s2"]["quote"], "Card 85. " + READING)
+            first = name.endswith("01")
+            current = wrong if first else self.narration
+            if name.startswith("author-narration"):
+                if not first:
+                    self.assertEqual(packet["previous_narration"], wrong)
+                    repairs = packet["required_repairs"]
+                    self.assertEqual([r["location"] for r in repairs], ["title", "script/u3"])
+                    for row in repairs:
+                        self.assertEqual((row["quote"], row["observation"]), ("12 m", "The unit is mm."))
+                        self.assertNotIn("fact_ids", row)
+                return q.validate(schema, current)
+            if name.startswith("author-cues"):
+                return q.validate(schema, {"beats": beats})
+            self.assertEqual(packet["script"][-1]["text"], current["script"][-1]["text"])
+            if name.startswith("review-facts"):
+                self.assertEqual(packet["title"], current["title"])
+                return q.validate(schema, rejected if first else self.review())
+            if name.startswith("review-prose"):
+                return q.validate(schema, self.prose_review(current))
+            self.assertTrue(name.startswith("review-cues"))
+            return q.validate(schema, self.cue_review(beats))
+
+        call.identity = {"fixture": True}
+        run = q.run_topic(call, self.args(), self.directory, self.out, "review")
+        self.assertEqual(run["status"], "accepted", run)
+        self.assertEqual(run["repair_tickets"], [{"attempt": 2, "ticket": 2}])
+        self.assertEqual(len(calls), 12)
+        self.assertEqual(calls[-3:], ["review-facts-02", "review-prose-02", "review-cues-02"])
+        final = q.read(self.out / "final.json")
+        self.assertEqual((final["title"], final["script"]), (self.narration["title"], self.script))
 
     def test_lost_brief_ticket_during_narration_does_not_restart_the_budget(self):
         ledger = Path(self.report["repair_budget"]["ledger"])
@@ -272,15 +393,8 @@ class PacketEvidenceTests(unittest.TestCase):
             "intake-complete": {"status": "complete", "reason": "A noon reading."},
             "author-narration-01": wrong, "author-narration-02": self.narration,
             "author-cues-02": {"beats": beats}, "review-facts-02": self.review(),
-            "review-prose-02": {"coverage": [
-                {"requirement": k, "status": "covered" if k == "conclusion" else "not_applicable",
-                 "quote": READING, "basis": "Fixture."} for k in q.COVERAGE_NAMES], "claims": [
-                {"location": "script/" + u["id"], "quote": u["text"], "verdict": "clear", "basis": "Clear."}
-                for u in self.script], "findings": []},
-            "review-cues-02": {"checks": [
-                {"beat_id": b["id"], "cue_quote": b["phrase"], "description_quote": b["description"],
-                 "relationship_ids": [], "verdict": "supported", "basis": "Matches."}
-                for b in beats], "coverage": [], "findings": []},
+            "review-prose-02": self.prose_review(self.narration),
+            "review-cues-02": self.cue_review(beats),
         }
 
         def call(name, skill, packet, schema, limit):

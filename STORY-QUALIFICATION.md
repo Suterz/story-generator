@@ -67,8 +67,9 @@ against the reviewed revision before authoring. The production commands,
 saved approval planner and qualification benchmark refuse it.
 
 The `StoryCues/3` script has no per-utterance citation lists. The fact
-review still identifies each claim by utterance and verbatim words,
-explains its basis and can request a specific correction. It receives
+review identifies each claim by utterance and verbatim words and also
+checks the display title (`title` is reserved). It explains its basis
+and can request a specific correction. It receives
 the complete brief, original request with caller statuses, checked
 calculations and retained quotations. Draft links serve as hints.
 Preserve explicit attribution when the caller asks for it.
@@ -76,7 +77,10 @@ Preserve explicit attribution when the caller asks for it.
 Python limits numerals in the title, script and cue descriptions to
 values in the lesson and its calculations. The fact and cue reviews
 must check what those values measure, which case they belong to and
-whether an assumed value is being presented as an observation. The
+whether an assumed value is being presented as an observation. For
+clearance, each numeral occurrence must appear in a unique, exact
+claim or beat description quote. Quoting a number only establishes
+coverage. The reviewer must judge its meaning. The
 saved ledger and policy are checked again at audit. This trial carries
 zero qualification credit. Keep live generation disabled pending
 reviewer qualification and runtime compatibility.

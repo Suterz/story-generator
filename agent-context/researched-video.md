@@ -1,5 +1,52 @@
 # Researched video staging
 
+## 2026-12-26 — Check which quantities the reviewer actually quotes
+
+At 07:26:54 UTC `c218e3b` cleared an utterance changing 12 mm of rain to
+12 m with a scripted review quoting just “At noon”. None of the three
+story reviewers saw the changed title. At 07:28:54 the reader also
+accepted both “2 mm” and “12 m” as quotes from “12 mm”. At 07:30:37 the
+cue reader accepted “12 Mm” as an exact match for the visible label.
+
+First try comparing otherwise identical clauses with numbers masked.
+Like [HERMAN §3.1](https://aclanthology.org/2020.findings-emnlp.203.pdf),
+use competing numbers from the same input. Judge the changes individually.
+The rule would recover all three lost objections. In 28 labelled lines
+it would catch 8/14 wrong claims and reject 2/14 sound ones. Substituting
+2400 for 2000 preserves the leap-year verdict. Reversing the order of
+summands preserves the wind-speed calculation. A paraphrase swapping
+the two lamps' times escaped. Discard the rule. See the local offline
+probe `q8_integrated_numeric.py` and `integrated-packet-numeric-v1.json`
+(`ce09f5e0…04f92fd3`) in the review archive.
+
+Instead use the existing reviewers. Prediction: a clearance can require
+the actual title and each numeral occurrence in an exact quote without
+asking authors for source links or adding a model call. Use the companion
+quote resolver and check the original substring, including case. Keep
+each objection actionable even when its quote omits a different quantity.
+Remove empty legacy fact lists from packet repair requests.
+
+* All 64 scripts and their illustrative beats passed the complete quote
+  test, covering 355 numerals in 387 title and script lines and 23 in 323
+  beat descriptions. Using an exact but unrelated word on each numerical
+  line blocked 106/106 fact and 5/5 cue clearances.
+* The 12/21 mm swaps still failed the vocabulary check. For the other six
+  errors, a scripted objection reached the narration repair with the
+  original quote, location, reason and context. A blanket scripted
+  clearance still passed all six. Detection of a wrong role, missing
+  premise or false attribution depends on semantic judgment. No live
+  story quality result. With a wrong unit in both title and narration,
+  the actual author request contained both objections. One story ticket
+  covered the revision, followed by three fresh scripted reviews.
+* 448 prompts: 1,344,739 tokens, up 4,056 from the first packet comparison
+  with the legacy reader fixed, down 47,789 (3.43%) from the bound
+  comparison. Largest prompt 7,678; minimum spare 3,098 with the Q8 reserve,
+  902 with stage limits at 12,288. The 448 bound prompts, 59 earlier
+  views, 231 prompts and 413 excluded source numerals all reproduced.
+
+See `reports-1214/integrated-packet-story-v3.json` (`8eacb20d…58f9d57d`).
+140 local tests passed. These scripted checks carry zero gate credit.
+
 ## 2026-12-26 — Whole-packet story handoff, scripted comparison
 
 At 07:04:37 UTC `86f2a60` had the signed 12 mm observation in its

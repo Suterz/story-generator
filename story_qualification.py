@@ -136,12 +136,14 @@ def numeric_tokens(text):
     return {token.replace(",", "").replace("−", "-") for token in re.findall(pattern, text)}
 
 
+LESSON_NUMBER = re.compile(r"(?<![\w.])[-−]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
+                           r"(?:[eE][+−-]?\d+|[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?(?!\d|\.\d)")
+
+
 def lesson_numerals(text):
     """Read quantities next to units, retaining signs, decimals and exponents."""
-    pattern = (r"(?<![\w.])[-−]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
-               r"(?:[eE][+−-]?\d+|[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?(?!\d|\.\d)")
     return {re.sub(r"^(-?)\.", r"\g<1>0.", token.replace(",", "").replace("−", "-"))
-            for token in re.findall(pattern, text)}
+            for token in LESSON_NUMBER.findall(text)}
 
 
 def estimate_duration(script, rate):
@@ -504,12 +506,19 @@ def bound_cues_schema(relationship_ids, limit):
     return schema
 
 
+def repair_requests(ledger, repairs):
+    if "evidence_policy" not in ledger:
+        return repairs
+    # Generic Python findings have a legacy fact_ids field, even when empty.
+    return [{k: v for k, v in row.items() if k != "fact_ids"} for row in repairs]
+
+
 def narration_packet(ledger, state, duration, repairs):
     return {
         **story_context(ledger),
         "intake": {"answer": state["intake"]["answer"]},
         "duration": duration,
-        "required_repairs": repairs,
+        "required_repairs": repair_requests(ledger, repairs),
     }
 
 
@@ -532,6 +541,8 @@ def check_narration(narration, ledger, duration):
         raise ValueError("duplicate utterance ID")
     findings = []
     if "evidence_policy" in ledger:
+        if "title" in script:
+            raise ValueError("title is reserved for the display title")
         findings.extend(numeral_findings(ledger, narration["title"], "title", "narration"))
     cited = set()
     for row in narration["script"]:
@@ -598,7 +609,7 @@ def author_cues(call, out, ledger, narration, duration, revision, repairs, previ
         "script": narration["script"],
         "duration": {**duration, "estimated_seconds": estimate, "words": words},
         "beat_limit": cue_limit(duration),
-        "required_repairs": repairs,
+        "required_repairs": repair_requests(ledger, repairs),
     }
     if repairs and previous is not None:
         packet["previous_cues"] = previous
@@ -680,6 +691,8 @@ def fact_review_packet(ledger, narration):
     packet = story_context(ledger)
     packet["evidence_index"].update({key: {"publisher": "derivation", "quote": ledger["origins"][key]}
                                      for key in ledger["calculations"]})
+    if "evidence_policy" in ledger:
+        packet["title"] = narration["title"]
     packet["script"] = cited_script(narration, ledger)
     return packet
 
@@ -701,12 +714,16 @@ def prose_review_packet(ledger, narration, state, duration, estimate, words):
 
 
 def cue_review_packet(ledger, narration, cues, duration):
-    return {
+    packet = {
         **story_context(ledger),
         "script": cited_script(narration, ledger),
         "beats": cues["beats"],
         "duration": duration,
     }
+    if "evidence_policy" in ledger:
+        packet["evidence_rule"] += (" For each beat, use an exact, unique description_quote that includes "
+                                    "all displayed numerals and units. Preserve case.")
+    return packet
 
 
 def brief_text(ledger):
@@ -728,51 +745,82 @@ def brief_text(ledger):
     return "\n".join(parts)
 
 
+def packet_quote(quote, text):
+    """Find the exact words, with no partial numbers, changed unit symbols or ambiguous occurrences."""
+    from briefgen.evidence_refs import resolve_quote
+
+    span = resolve_quote(text, quote)
+    return span if span and text[slice(*span)] == quote.strip() else None
+
+
+def check_number_coverage(location, text, spans):
+    """An exact quote elsewhere on the line cannot clear an unexamined quantity."""
+    for number in LESSON_NUMBER.finditer(text):
+        if not any(start <= number.start() and number.end() <= end for start, end in spans):
+            raise ValueError(f"{location}: include {number[0]!r} and its role in a review quote")
+
+
 def check_fact_review(review, narration, ledger):
     validate(fact_review_schema(ledger), review)
     packet = "evidence_policy" in ledger
-
-    def quoted(quote, text):
-        # Unit symbols are case-sensitive. Retain the prior reader's normalization for saved v1/v2 work.
-        return quote.strip() in text if packet else quote_in(quote, text)
-
     script = index(narration["script"])
+    if packet:
+        if "title" in script:
+            raise ValueError("title is reserved for the display title")
+        script["title"] = {"text": narration["title"]}
+
+    def location(uid):
+        return "title" if packet and uid == "title" else f"script/{uid}"
+
+    locations = {location(uid): uid for uid in script}
     claims = review["claims"]
     covered = {row["utterance_id"] for row in claims}
     if covered != script.keys():
-        raise ValueError("fact review must cover every utterance")
+        raise ValueError("fact review must cover every utterance" + (" and the title" if packet else ""))
     findings = list(review["findings"])
     unseen = {uid: set(row.get("claim_locations", ())) for uid, row in script.items()}
+    spans = {uid: [] for uid in script}
     for claim in claims:
-        line = script[claim["utterance_id"]]["text"]
-        if not quoted(claim["quote"], line):
+        uid = claim["utterance_id"]
+        line = script[uid]["text"]
+        if packet:
+            span = packet_quote(claim["quote"], line)
+            if not span:
+                raise ValueError(f"{uid}: quote unique, complete words exactly: {claim['quote']!r}")
+            spans[uid].append(span)
+        elif not quote_in(claim["quote"], line):
             raise ValueError(f"fact claim quote is not exact: {claim['quote']!r}")
-        if not packet and set(claim["fact_ids"]) - set(script[claim["utterance_id"]]["fact_ids"]):
+        if not packet and set(claim["fact_ids"]) - set(script[uid]["fact_ids"]):
             raise ValueError("fact claim silently widens the utterance's citations")
-        if set(claim.get("claim_locations", ())) - set(script[claim["utterance_id"]].get("claim_locations", ())):
+        if set(claim.get("claim_locations", ())) - set(script[uid].get("claim_locations", ())):
             raise ValueError("fact claim silently widens the utterance's statement citations")
-        unseen[claim["utterance_id"]].difference_update(claim.get("claim_locations", ()))
+        unseen[uid].difference_update(claim.get("claim_locations", ()))
         if claim["verdict"] != "supported":
             # Two different assertions in one utterance can fail for different reasons.
-            matching = any(row["location"] == f"script/{claim['utterance_id']}" and
+            matching = any(row["location"] == location(uid) and
                            (not packet or (row["kind"] == claim["verdict"]
                                            and row["quote"].strip() == claim["quote"].strip()))
                            for row in findings)
             if not matching:
                 findings.append(finding(claim["verdict"] if packet else "unsupported",
-                                        f"script/{claim['utterance_id']}", claim["quote"], claim["basis"],
-                                        ("Revise the utterance to match the lesson and evidence." if packet else
+                                        location(uid), claim["quote"], claim["basis"],
+                                        ("Revise the wording to match the lesson and evidence." if packet else
                                          "Revise the utterance to match its cited facts."),
                                         claim.get("fact_ids"), owner="narration", source="review"))
                 if "claim_locations" in claim:
                     findings[-1]["claim_locations"] = claim["claim_locations"]
     if not findings and any(unseen.values()):
         raise ValueError("spoken review omitted a statement citation from its claims")
+    if packet and not findings:
+        # Retain actual objections even if their quotes omit a different value.
+        for uid, row in script.items():
+            check_number_coverage(uid, row["text"], spans[uid])
+    quoted = packet_quote if packet else quote_in
     for row in findings:
-        if not row["location"].startswith("script/"):
+        if row["location"] not in locations:
             raise ValueError(f"fact finding has an invalid location: {row['location']}")
-        uid = row["location"].split("/", 1)[1]
-        if uid not in script or not quoted(row["quote"], script[uid]["text"]):
+        uid = locations[row["location"]]
+        if not quoted(row["quote"], script[uid]["text"]):
             raise ValueError(f"fact finding quote is not exact: {row['quote']!r}")
         if set(row.get("fact_ids", ())) - ledger["facts"].keys():
             raise ValueError("fact finding cites an undefined fact")
@@ -840,6 +888,12 @@ def check_prose_review(review, narration, ledger, duration, estimate):
 
 def check_cue_review(review, cues, narration, ledger):
     validate(review_schema(ledger, CUE_REVIEW), review)
+    packet = "evidence_policy" in ledger
+    quoted = packet_quote if packet else quote_in
+
+    def same_phrase(quote, phrase):
+        return quote == phrase if packet else folded(quote) == folded(phrase)
+
     beats = index(cues["beats"])
     checked = {row["beat_id"] for row in review["checks"]}
     if checked != beats.keys() or len(review["checks"]) != len(beats):
@@ -851,10 +905,13 @@ def check_cue_review(review, cues, narration, ledger):
     findings = list(review["findings"])
     for row in review["checks"]:
         beat = beats[row["beat_id"]]
-        if folded(row["cue_quote"]) != folded(beat["phrase"]):
+        if not same_phrase(row["cue_quote"], beat["phrase"]):
             raise ValueError(f"cue quote differs from the beat phrase: {row['cue_quote']!r}")
-        if not quote_in(row["description_quote"], beat["description"]):
+        span = quoted(row["description_quote"], beat["description"])
+        if not span:
             raise ValueError(f"cue description quote is not exact: {row['description_quote']!r}")
+        if packet and not findings:
+            check_number_coverage(beat["id"], beat["description"], [span])
         if set(row["relationship_ids"]) - set(beat["relationship_ids"]):
             raise ValueError("cue check silently widens the beat's relationships")
         if row["verdict"] != "supported" and not any(item["location"] == f"beats/{row['beat_id']}"
@@ -875,12 +932,12 @@ def check_cue_review(review, cues, narration, ledger):
             raise ValueError("cue finding cites an undefined fact")
         if row["location"].startswith("beats/"):
             bid = row["location"].split("/", 1)[1]
-            if bid not in beats or not (quote_in(row["quote"], beats[bid]["description"])
-                                        or folded(row["quote"]) == folded(beats[bid]["phrase"])):
+            if bid not in beats or not (quoted(row["quote"], beats[bid]["description"])
+                                        or same_phrase(row["quote"], beats[bid]["phrase"])):
                 raise ValueError(f"cue finding quote is not exact: {row['quote']!r}")
         elif row["location"].startswith("relationships/"):
             rid = row["location"].split("/", 1)[1]
-            if rid not in relationships or not quote_in(row["quote"], relationships[rid]["description"]):
+            if rid not in relationships or not quoted(row["quote"], relationships[rid]["description"]):
                 raise ValueError("relationship finding quote is not exact")
         else:
             raise ValueError(f"cue finding has an invalid location: {row['location']}")
