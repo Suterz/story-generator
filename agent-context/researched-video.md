@@ -1,5 +1,63 @@
 # Researched video staging
 
+## 2026-12-26 — Whole-packet story handoff, scripted comparison
+
+At 07:04:37 UTC `86f2a60` had the signed 12 mm observation in its
+fact-review input. Even citing every fact left the actual measurement
+ineligible. At 07:10:23 the experimental brief wrapper first failed
+on `request`, and the production budget reader expected a web approval.
+Test whether allowing the numbers in the reviewed lesson preserves
+access without treating every number in the bibliography as eligible.
+
+Use the separate `PacketEvidence/1` trial from Brief Generator `56fc382`.
+Check its clearance and budget, preserve complete passages, locations,
+caller roles and derivations, and save `StoryCues/3`. Keep the answer
+reconstruction limited to the teaching text. The fact reviewer reports
+the exact words, basis and verdict on each spoken claim. The author and
+reviewers no longer need to attach references. V1 and v2 keep their
+own schemas, skills, numeral boundaries and permissions. `storygen.py
+run`, `brief-intake`, the legacy planner and the benchmark refuse trials.
+
+`measure_packet_evidence.py` replayed the two support policies with equal
+teaching corrections and the same section text, illustrative beats and
+one repair request per author. The illegible reading withheld. All 64
+other inputs retained the same 179 passages and 33 calculations. Across
+448 requests per policy, prompt tokens fell from 1,392,528 to 1,340,683
+(3.7%); spoken fact reviews fell from 205,363 to 181,552. The longest
+packet prompt was 7,656 tokens. Smallest spare: 3,120 with the research
+reserve, 897 at 12,288 with stage-specific limits. One script fit the
+35–75 second window. No inference or evidence of narration quality.
+
+* 27 numerical objections on 18 scripts fell to zero. All 413 distinct
+  per-lesson numerals found only in the sources failed insertion tests.
+  Compact units, signs, decimal fractions and exponents have specific
+  controls. The title and cue descriptions use the same check.
+* **Lost protection:** of eight altered lines, both checks rejected the
+  incorrect 12/21 mm substitutions. The old check with section-level
+  references also caught 51 cards after replacement, 500°C for the
+  typical biscuit firing and a duration of 16 seconds borrowed from the
+  transfer's area. Giving the old author every fact lost all three checks.
+  Both allowed an exchanged lamp duration, an assumed load presented
+  as observed and a false attribution. A number's presence establishes
+  neither its role nor its relevance. Test semantic discrimination before
+  adopting this policy.
+* At 07:15:56 two wrong claims in a single line yielded one repair,
+  and at 07:21:33 a quote could change mm to Mm. Matching objections
+  by verdict and exact quote now preserves both; the case change fails.
+  At 07:19:13 removing a spent ledger during narration restarted the
+  count. Recheck the spend before another repair and before acceptance.
+  The scripted public path spent one brief and one story ticket under
+  a limit of two, resumed without another call and passed a separate
+  scripted audit. Altered policy, source records, flags, intake evidence
+  or ticket history blocked acceptance or resume.
+
+The earlier 59 views and 231 prompts reproduced their stored records.
+137 story tests and 429 companion tests passed locally. See `reports-1214`
+`integrated-packet-story-probe-v1.json` (`79cfc44e…5d22716a`) and
+`integrated-packet-story-v2.json` (`8fed03d3…24342ae6`). The preliminary
+v1 sizing shared the new numeral parser across both readers. V2 restores
+legacy boundaries and includes the altered lines. No media or gate credit.
+
 ## 2026-12-26 — Preserve caller status and full quotations in story review
 
 At 00:32:44 UTC `8f1ac84` sent identical fact reviews for a recorded

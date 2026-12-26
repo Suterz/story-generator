@@ -454,11 +454,17 @@ def fact_inputs(content):
     return cited, operands - cited
 
 
+def packet_trial(bundle):
+    return bundle.get("schema_version") == "PacketEvidence/1" or "reviewed_bundle" in bundle
+
+
 def evidence_packet(bundle):
     from briefgen.educational_quality import check_bundle
 
     check_bundle(bundle)
-    if bundle.get("schema_version") == "BriefBundle/2" or "claim_citations" in bundle:
+    if packet_trial(bundle):
+        raise Stop("unsupported_brief_version", "Whole-packet support is experimental and cannot enter production.")
+    if bundle.get("schema_version", "BriefBundle/1") != "BriefBundle/1" or "claim_citations" in bundle:
         raise Stop("unsupported_brief_version",
                    "This production path cannot preserve citations attached to individual statements.")
     request, pack, brief = (bundle[name] for name in ("request", "evidence", "brief"))
@@ -719,8 +725,8 @@ def inspect_brief(args):
     bundle = read(args.input)
     state = {"bundle_sha256": digest(bundle)}
     try:
-        verify_snapshots(bundle["evidence"], args.input.parent / "retrieval")
         packet = evidence_packet(bundle)
+        verify_snapshots(bundle["evidence"], args.input.parent / "retrieval")
         if bundle.get("workflow") == "semantic-web-v1":
             story_budget(args.input.parent, args.out, state["bundle_sha256"])
         reconsideration = args.input.parent / "reconsideration.json"

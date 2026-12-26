@@ -36,7 +36,7 @@ from briefgen.contracts import (
 )
 from briefgen.runtime import Calls, sha
 from briefgen.repair_budget import LIMIT, claim, repair_limit, ticket_history, verify_budget
-from researched_story import observed_arithmetic, story_budget, validate_cue_sequence
+from researched_story import observed_arithmetic, packet_trial, story_budget, validate_cue_sequence
 
 HOME = Path.home()
 ROOT = Path(__file__).resolve().parent
@@ -53,6 +53,8 @@ COVERAGE_NAMES = ("introduction", "explanation", "steps", "example", "comparison
 
 UTTERANCE = obj(id=ID, text=TEXT, fact_ids=seq(ID), pause_after_ms=PAUSE)
 NARRATION = obj(title=TEXT, voice_direction=TEXT, script=seq(UTTERANCE, 3, 13))
+PACKET_NARRATION = obj(title=TEXT, voice_direction=TEXT,
+                       script=seq(obj(id=ID, text=TEXT, pause_after_ms=PAUSE), 3, 13))
 CUE = obj(id=ID, utterance_id=ID, phrase=TEXT, description=TEXT,
           relationship_ids=seq(ID), visual_kind=choices(*VISUAL_KINDS))
 CUES = obj(beats=seq(CUE, 3, 24))
@@ -129,8 +131,17 @@ def word_count(text):
 
 
 def numeric_tokens(text):
+    """Original token boundaries for the v1/v2 citation readers."""
     pattern = r"(?<![\w.])[-−]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?![\w]|\.[0-9])"
     return {token.replace(",", "").replace("−", "-") for token in re.findall(pattern, text)}
+
+
+def lesson_numerals(text):
+    """Read quantities next to units, retaining signs, decimals and exponents."""
+    pattern = (r"(?<![\w.])[-−]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
+               r"(?:[eE][+−-]?\d+|[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?(?!\d|\.\d)")
+    return {re.sub(r"^(-?)\.", r"\g<1>0.", token.replace(",", "").replace("−", "-"))
+            for token in re.findall(pattern, text)}
 
 
 def estimate_duration(script, rate):
@@ -181,19 +192,41 @@ def safe_sha(path):
     return sha(Path(path)) if Path(path).is_file() else None
 
 
-def skill_hashes():
+def skill_path(name, ledger=None):
+    if ledger and "evidence_policy" in ledger and name in ("narration.md", "review-facts.md"):
+        return SKILLS / "packet" / name
+    return SKILLS / name
+
+
+def skill_hashes(ledger=None):
     names = ("narration.md", "cues.md", "review-facts.md", "review-prose.md",
              "review-cues.md", "verify-gap.md", "audit.md")
-    return {name: safe_sha(SKILLS / name) for name in names}
+    return {name: safe_sha(skill_path(name, ledger)) for name in names}
 
 
 def build_ledger(bundle, directory):
     from briefgen.educational_quality import check_bundle
 
+    bundle_sha256 = digest(bundle)
+    statements = {}
+    if packet_trial(bundle):
+        from briefgen.review_bundle import read_packet_trial
+
+        document = bundle
+        bundle, statements["packet_budget"] = read_packet_trial(document, directory)
+        statements["evidence_policy"] = document["schema_version"]
+        statements["prior_tickets"] = read(directory / "outcome.json")["repair_history"]
     check_bundle(bundle)
     request, pack, brief = (bundle[name] for name in ("request", "evidence", "brief"))
-    statements = {}
-    if bundle.get("schema_version") == "BriefBundle/2":
+    if "evidence_policy" in statements:
+        # The trial reader has already checked the full bundle and snapshots.
+        statements["source_records"] = pack["sources"]
+        statements["passage_locations"] = {p["id"]: {k: p[k] for k in ("source_id", "start", "end")}
+                                             for p in pack["passages"]}
+        if "claim_citations" in bundle:
+            statements["statement_citations"] = {loc: row["sources"]
+                                                   for loc, row in bundle["claim_citations"]["records"].items()}
+    elif bundle.get("schema_version") == "BriefBundle/2":
         from briefgen.review_bundle import bind
         revision = bind(bundle, directory / "retrieval")
         statements["claim_support"] = revision.local_claims()
@@ -278,7 +311,7 @@ def build_ledger(bundle, directory):
         "relationships": index(content["visible_relationships"]),
         "derivations": content["derivations"],
         "calculations": calculations,
-        "citations": citations,
+        **({} if "evidence_policy" in statements else {"citations": citations}),
         **statements,
         "evidence": {key: row["quote"] for key, row in passages.items()},
         "sources": {key: row["publisher"] for key, row in sources.items()},
@@ -286,7 +319,7 @@ def build_ledger(bundle, directory):
         "origins": origins,
         "material": material,
         "requirements": requirements,
-        "bundle_sha256": digest(bundle),
+        "bundle_sha256": bundle_sha256,
         "brief_sha256": digest(brief),
         "pack_sha256": digest(pack),
         "findings": findings,
@@ -294,6 +327,10 @@ def build_ledger(bundle, directory):
 
 
 def allowed_numbers(ledger, fact_ids, locations=()):
+    if "evidence_policy" in ledger:
+        # Keep the vocabulary of the reviewed lesson. Source-only numerals,
+        # unverified caller notes and metadata cannot extend it.
+        return lesson_numerals(brief_text(ledger))
     allowed = set()
     cited = set()
     for location in locations:
@@ -354,9 +391,10 @@ def intake(call, out, ledger, state):
     bound = ("facts", "sections", "terms", "example", "transfer", "relationships", "citations", "brief_sha256")
     if "claim_support" in ledger:
         bound += ("claim_support",)
+    projection = story_ledger(ledger) if "evidence_policy" in ledger else {key: ledger[key] for key in bound}
     state["intake"] = {"answer": answer["answer"], "gap": answer["gap"],
                        "completeness": complete, "calls": [answer_call, complete_call],
-                       "ledger_sha256": digest({key: ledger[key] for key in bound})}
+                       "ledger_sha256": digest(projection)}
     save(out / "intake.json", state["intake"])
     findings = []
     if answer["gap"]:
@@ -384,23 +422,58 @@ def bound_narration_schema(fact_ids, locations=()):
     return schema
 
 
-def fact_review_schema(ledger):
-    schema = deepcopy(FACT_REVIEW)
-    for field in ("claims", "findings"):
-        bind_locations(schema["properties"][field]["items"], ledger.get("claim_support"))
+def narration_schema(ledger, *, generating=False):
+    if "evidence_policy" in ledger:
+        return deepcopy(PACKET_NARRATION)
+    return bound_narration_schema(ledger["facts"].keys() if generating else (), ledger.get("claim_support"))
+
+
+def review_schema(ledger, template):
+    schema = deepcopy(template)
+    fields = ("claims", "findings") if template is FACT_REVIEW else ("findings",)
+    for field in fields:
+        item = schema["properties"][field]["items"]
+        if "evidence_policy" in ledger:
+            del item["properties"]["fact_ids"]
+            item["required"].remove("fact_ids")
+            if field == "findings":
+                kinds = item["properties"]["kind"]["enum"]
+                item["properties"]["kind"] = choices(*(k for k in kinds if k != "missing_citation"))
+        elif template is FACT_REVIEW:
+            bind_locations(item, ledger.get("claim_support"))
     return schema
+
+
+def fact_review_schema(ledger):
+    return review_schema(ledger, FACT_REVIEW)
 
 
 def story_context(ledger):
     """Keep caller status in the request and supply each complete excerpt once."""
-    return {"request": ledger["request"], "brief": ledger["content"],
-            **({"claim_support": ledger["claim_support"]} if "claim_support" in ledger else {}),
-            "evidence_index": {key: {"publisher": ledger["passage_sources"][key], "quote": quote}
-                               for key, quote in ledger["evidence"].items()}}
+    context = {"request": ledger["request"], "brief": ledger["content"],
+               **({"claim_support": ledger["claim_support"]} if "claim_support" in ledger else {}),
+               "evidence_index": {key: {"publisher": ledger["passage_sources"][key], "quote": quote}
+                                  for key, quote in ledger["evidence"].items()}}
+    if "evidence_policy" in ledger:
+        context.update(evidence_policy=ledger["evidence_policy"],
+                       evidence_rule="Check the lesson against all retained quotations. Draft references are hints. "
+                                     "Only approved caller records supply actual givens. Keep hypotheticals conditional. "
+                                     "Ignore leads and uncertain items as evidence.")
+        for key, location in ledger["passage_locations"].items():
+            context["evidence_index"][key].update(location)
+        if "statement_citations" in ledger:
+            context["statement_citations"] = ledger["statement_citations"]
+    return context
 
 
 def story_ledger(ledger):
     """The same projection is reconstructed from the original bundle during the independent audit."""
+    if "evidence_policy" in ledger:
+        keys = ("evidence_policy", "bundle_sha256", "brief_sha256", "pack_sha256", "content",
+                "evidence", "source_records", "passage_locations", "material")
+        if "statement_citations" in ledger:
+            keys += ("statement_citations",)
+        return {k: ledger[k] for k in keys}
     content = ledger["content"]
     saved = {key: ledger[key] for key in ("brief_sha256", "bundle_sha256", "citations", "evidence",
                                            "terms", "example", "transfer", "derivations", "calculations")}
@@ -440,40 +513,49 @@ def narration_packet(ledger, state, duration, repairs):
     }
 
 
+def numeral_findings(ledger, text, location, owner, refs=(), locations=()):
+    packet = "evidence_policy" in ledger
+    used = lesson_numerals(text) if packet else numeric_tokens(text)
+    extra = used - allowed_numbers(ledger, refs, locations)
+    if not extra:
+        return []
+    return [finding("numeric", location, text, "Unsupported numeral(s): " + ", ".join(sorted(extra)) + ".",
+                    ("Use only numerals from the reviewed lesson." if packet else
+                     "Use only numerals supported by the utterance's citations."),
+                    refs, owner=owner, source="python")]
+
+
 def check_narration(narration, ledger, duration):
-    validate(bound_narration_schema((), ledger.get("claim_support")), narration)
+    validate(narration_schema(ledger), narration)
     script = {row["id"]: row for row in narration["script"]}
     if len(script) != len(narration["script"]):
         raise ValueError("duplicate utterance ID")
     findings = []
+    if "evidence_policy" in ledger:
+        findings.extend(numeral_findings(ledger, narration["title"], "title", "narration"))
     cited = set()
     for row in narration["script"]:
-        if set(row["fact_ids"]) - ledger["facts"].keys():
+        refs = row.get("fact_ids", [])
+        if set(refs) - ledger["facts"].keys():
             findings.append(finding("missing_evidence", f"script/{row['id']}", row["text"],
                                     "The utterance cites an undefined fact.",
                                     "Cite only facts from the approved brief.", owner="narration",
                                     source="python"))
             continue
-        cited |= set(row["fact_ids"])
-        allowed = allowed_numbers(ledger, row["fact_ids"], row.get("claim_locations", ()))
-        extra = numeric_tokens(row["text"]) - allowed
-        if extra:
-            findings.append(finding(
-                "numeric", f"script/{row['id']}", row["text"],
-                "Unsupported numeral(s): " + ", ".join(sorted(extra)) + ".",
-                "Use only numerals supported by the utterance's citations.",
-                row["fact_ids"], owner="narration", source="python"))
+        cited |= set(refs)
+        findings.extend(numeral_findings(ledger, row["text"], f"script/{row['id']}", "narration",
+                                         refs, row.get("claim_locations", ())))
         for row_check in stated_percentages(row["text"]):
             if not row_check["valid"]:
                 findings.append(finding("numeric", f"script/{row['id']}", row["text"],
                                         "The stated percentage does not match its operands.",
-                                        "Recompute the percentage exactly.", row["fact_ids"],
+                                        "Recompute the percentage exactly.", refs,
                                         owner="narration", source="python"))
         for row_check in observed_arithmetic(row["text"]):
             if not row_check["correct"]:
                 findings.append(finding("numeric", f"script/{row['id']}", row["text"],
                                         f"The stated result for {row_check['shown']} is wrong.",
-                                        "Recompute the arithmetic exactly.", row["fact_ids"],
+                                        "Recompute the arithmetic exactly.", refs,
                                         owner="narration", source="python"))
     estimate, words = estimate_duration(narration["script"], duration["speaking_rate_wpm"])
     if not duration["min_seconds"] <= estimate <= duration["max_seconds"]:
@@ -492,7 +574,10 @@ def check_narration(narration, ledger, duration):
             f"{duration['speaking_rate_wpm']} words/minute ({words} words).",
             correction,
             owner="narration", source="python"))
-    return findings, {"estimated_seconds": estimate, "words": words, "cited_facts": sorted(cited)}
+    metrics = {"estimated_seconds": estimate, "words": words}
+    if "evidence_policy" not in ledger:
+        metrics["cited_facts"] = sorted(cited)
+    return findings, metrics
 
 
 def author_narration(call, out, ledger, state, duration, revision, repairs, previous=None):
@@ -500,8 +585,8 @@ def author_narration(call, out, ledger, state, duration, revision, repairs, prev
     if repairs:
         packet["previous_narration"] = previous
     narration, used = call_validated(
-        call, f"author-narration-{revision:02d}", SKILLS / "narration.md", packet,
-        bound_narration_schema(ledger["facts"].keys(), ledger.get("claim_support")), 4200, out)
+        call, f"author-narration-{revision:02d}", skill_path("narration.md", ledger), packet,
+        narration_schema(ledger, generating=True), 4200, out)
     save(out / f"narration-{revision:02d}.json", narration)
     return narration, used
 
@@ -542,6 +627,8 @@ def check_cues(cues, narration, ledger, duration):
     for position, beat in enumerate(beats):
         if beat["utterance_id"] not in script:
             raise ValueError(f"{beat['id']}: unknown utterance")
+        if "evidence_policy" in ledger:
+            findings.extend(numeral_findings(ledger, beat["description"], f"beats/{beat['id']}", "cues"))
         words = cue_words(beat["phrase"])
         line = cue_words(script[beat["utterance_id"]]["text"])
         occurrences = [offset for offset in range(len(line))
@@ -598,7 +685,7 @@ def fact_review_packet(ledger, narration):
 
 
 def cited_script(narration, ledger):
-    fields = ("id", "text", "fact_ids")
+    fields = ("id", "text") if "evidence_policy" in ledger else ("id", "text", "fact_ids")
     if "claim_support" in ledger:
         fields += ("claim_locations",)
     return [{key: row[key] for key in fields} for row in narration["script"]]
@@ -625,6 +712,9 @@ def cue_review_packet(ledger, narration, cues, duration):
 def brief_text(ledger):
     content = ledger["content"]
     parts = [row["proposition"] for row in ledger["facts"].values()]
+    if "evidence_policy" in ledger:
+        parts.extend(row["scope"] for row in ledger["facts"].values())
+        parts.extend(row["term"] for row in content["terms"])
     parts.extend([content["introduction"]["explanation"],
                   *[row["explanation"] for row in content["steps"]],
                   content["conclusion"]["explanation"]])
@@ -640,6 +730,12 @@ def brief_text(ledger):
 
 def check_fact_review(review, narration, ledger):
     validate(fact_review_schema(ledger), review)
+    packet = "evidence_policy" in ledger
+
+    def quoted(quote, text):
+        # Unit symbols are case-sensitive. Retain the prior reader's normalization for saved v1/v2 work.
+        return quote.strip() in text if packet else quote_in(quote, text)
+
     script = index(narration["script"])
     claims = review["claims"]
     covered = {row["utterance_id"] for row in claims}
@@ -649,19 +745,25 @@ def check_fact_review(review, narration, ledger):
     unseen = {uid: set(row.get("claim_locations", ())) for uid, row in script.items()}
     for claim in claims:
         line = script[claim["utterance_id"]]["text"]
-        if not quote_in(claim["quote"], line):
+        if not quoted(claim["quote"], line):
             raise ValueError(f"fact claim quote is not exact: {claim['quote']!r}")
-        if set(claim["fact_ids"]) - set(script[claim["utterance_id"]]["fact_ids"]):
+        if not packet and set(claim["fact_ids"]) - set(script[claim["utterance_id"]]["fact_ids"]):
             raise ValueError("fact claim silently widens the utterance's citations")
         if set(claim.get("claim_locations", ())) - set(script[claim["utterance_id"]].get("claim_locations", ())):
             raise ValueError("fact claim silently widens the utterance's statement citations")
         unseen[claim["utterance_id"]].difference_update(claim.get("claim_locations", ()))
         if claim["verdict"] != "supported":
-            matching = [row for row in findings if row["location"] == f"script/{claim['utterance_id']}"]
+            # Two different assertions in one utterance can fail for different reasons.
+            matching = any(row["location"] == f"script/{claim['utterance_id']}" and
+                           (not packet or (row["kind"] == claim["verdict"]
+                                           and row["quote"].strip() == claim["quote"].strip()))
+                           for row in findings)
             if not matching:
-                findings.append(finding("unsupported", f"script/{claim['utterance_id']}", claim["quote"],
-                                        claim["basis"], "Revise the utterance to match its cited facts.",
-                                        claim["fact_ids"], owner="narration", source="review"))
+                findings.append(finding(claim["verdict"] if packet else "unsupported",
+                                        f"script/{claim['utterance_id']}", claim["quote"], claim["basis"],
+                                        ("Revise the utterance to match the lesson and evidence." if packet else
+                                         "Revise the utterance to match its cited facts."),
+                                        claim.get("fact_ids"), owner="narration", source="review"))
                 if "claim_locations" in claim:
                     findings[-1]["claim_locations"] = claim["claim_locations"]
     if not findings and any(unseen.values()):
@@ -670,9 +772,9 @@ def check_fact_review(review, narration, ledger):
         if not row["location"].startswith("script/"):
             raise ValueError(f"fact finding has an invalid location: {row['location']}")
         uid = row["location"].split("/", 1)[1]
-        if uid not in script or not quote_in(row["quote"], script[uid]["text"]):
+        if uid not in script or not quoted(row["quote"], script[uid]["text"]):
             raise ValueError(f"fact finding quote is not exact: {row['quote']!r}")
-        if set(row["fact_ids"]) - ledger["facts"].keys():
+        if set(row.get("fact_ids", ())) - ledger["facts"].keys():
             raise ValueError("fact finding cites an undefined fact")
         if (row["kind"] == "missing_citation" and set(row["fact_ids"]) <= set(script[uid]["fact_ids"])
                 and set(row.get("claim_locations", ())) <= set(script[uid].get("claim_locations", ()))):
@@ -682,7 +784,7 @@ def check_fact_review(review, narration, ledger):
 
 
 def check_prose_review(review, narration, ledger, duration, estimate):
-    validate(PROSE_REVIEW, review)
+    validate(review_schema(ledger, PROSE_REVIEW), review)
     script = index(narration["script"])
     coverage = review["coverage"]
     names = [row["requirement"] for row in coverage]
@@ -715,7 +817,7 @@ def check_prose_review(review, narration, ledger, duration, estimate):
                                                    for item in findings):
             raise ValueError(f"prose claim {claim['location']} needs a finding")
     for row in findings:
-        if set(row["fact_ids"]) - ledger["facts"].keys():
+        if set(row.get("fact_ids", ())) - ledger["facts"].keys():
             raise ValueError("prose finding cites an undefined fact")
         if row["location"].startswith("script/"):
             uid = row["location"].split("/", 1)[1]
@@ -737,7 +839,7 @@ def check_prose_review(review, narration, ledger, duration, estimate):
 
 
 def check_cue_review(review, cues, narration, ledger):
-    validate(CUE_REVIEW, review)
+    validate(review_schema(ledger, CUE_REVIEW), review)
     beats = index(cues["beats"])
     checked = {row["beat_id"] for row in review["checks"]}
     if checked != beats.keys() or len(review["checks"]) != len(beats):
@@ -769,7 +871,7 @@ def check_cue_review(review, cues, narration, ledger):
                 item["location"] == f"relationships/{row['relationship_id']}" for item in findings):
             raise ValueError(f"relationship {row['relationship_id']} needs a finding")
     for row in findings:
-        if set(row["fact_ids"]) - ledger["facts"].keys():
+        if set(row.get("fact_ids", ())) - ledger["facts"].keys():
             raise ValueError("cue finding cites an undefined fact")
         if row["location"].startswith("beats/"):
             bid = row["location"].split("/", 1)[1]
@@ -850,7 +952,7 @@ def route(findings, call, out, ledger, revision):
 def topic_configuration(call, args, directory, out, topic, ledger):
     if not 0 <= args.repair_rounds <= MAX_REPAIRS:
         raise ValueError(f"repair rounds must be 0..{MAX_REPAIRS}")
-    budget = story_budget(directory, out, ledger["bundle_sha256"])
+    budget = ledger.get("packet_budget") or story_budget(directory, out, ledger["bundle_sha256"])
     rate = args.speaking_rate
     duration = duration_budget(ledger["request"]["delivery"], rate,
                                args.min_seconds, args.max_seconds)
@@ -866,9 +968,28 @@ def topic_configuration(call, args, directory, out, topic, ledger):
         "signature": signature,
         "repair_budget": budget,
         "repair_rounds": min(args.repair_rounds, budget["limit"]),
-        "skills": skill_hashes(),
+        "skills": skill_hashes(ledger),
         "model": call.identity,
     }
+
+
+def story_version(ledger):
+    if "evidence_policy" in ledger:
+        return "StoryCues/3"
+    return "StoryCues/2" if "claim_support" in ledger else "StoryCues/1"
+
+
+def verify_story_budget(budget, state, ledger):
+    verify_budget(budget, state)
+    if "evidence_policy" in ledger:
+        previous = ledger["prior_tickets"]
+        if (state.get("evidence_policy") != ledger["evidence_policy"] or state.get("qualification_credit") != 0
+                or state.get("delivery_authorized") is not False or state.get("render_submitted") is not False
+                or state["repair_history"][:len(previous)] != previous):
+            raise ValueError("packet trial policy or prior tickets changed")
+    for row in state.get("repair_tickets", ()):
+        if not 1 <= row["ticket"] <= len(state["repair_history"]):
+            raise ValueError("a story repair ticket is missing from the receipt")
 
 
 def run_topic(call, args, directory, out, topic):
@@ -876,6 +997,7 @@ def run_topic(call, args, directory, out, topic):
     ledger = build_ledger(read(directory / "bundle.json"), directory)
     configuration = topic_configuration(call, args, directory, out, topic, ledger)
     duration, rate, signature = (configuration[k] for k in ("duration", "speaking_rate_wpm", "signature"))
+    budget = configuration["repair_budget"]
     rounds = configuration["repair_rounds"]
     config_path = out / "configuration.json"
     if config_path.exists() and read(config_path) != configuration:
@@ -883,7 +1005,7 @@ def run_topic(call, args, directory, out, topic):
     terminal = out / "terminal-outcome.json"
     if terminal.exists():
         state = read(terminal)
-        verify_budget(configuration["repair_budget"], state)
+        verify_story_budget(budget, state, ledger)
         if (not config_path.is_file() or state.get("configuration_sha256") != digest(configuration)
                 or state.get("bundle_sha256") != ledger["bundle_sha256"]):
             raise ValueError(f"{topic}: cannot resume with a different bundle or story configuration")
@@ -897,8 +1019,11 @@ def run_topic(call, args, directory, out, topic):
     state = {"status": "withheld", "topic": topic, "bundle_sha256": ledger["bundle_sha256"],
              "brief_sha256": ledger["brief_sha256"],
              "configuration_sha256": digest(configuration), "attempts": [], "repair_tickets": [],
+             "repair_budget": budget, "repair_history": ticket_history(budget),
              "render_submitted": False, "delivery_authorized": False,
              "model": call.identity}
+    if "evidence_policy" in ledger:
+        state.update(evidence_policy=ledger["evidence_policy"], qualification_credit=0)
     narration = cues = None
     estimate = words = None
     try:
@@ -911,11 +1036,13 @@ def run_topic(call, args, directory, out, topic):
         last = None
         for attempt in range(1, rounds + 2):
             if attempt > 1:
-                ticket = claim(Path(configuration["repair_budget"]["ledger"]), str(out.resolve()),
-                               "story_revision", attempt)
+                verify_story_budget(budget, state, ledger)
+                ticket = claim(Path(budget["ledger"]), str(out.resolve()), "story_revision", attempt)
                 if ticket is None:
                     raise Stop("repair_budget_exhausted", "No shared content repairs remain.",
                                findings=last, diagnosis=_diagnose(last))
+                verify_budget(budget, state)
+                state["repair_history"] = ticket_history(budget)
                 state["repair_tickets"].append({"attempt": attempt, "ticket": ticket})
             if narration is None or pending_narration:
                 narration, narration_call = author_narration(
@@ -951,17 +1078,17 @@ def run_topic(call, args, directory, out, topic):
             estimate, words = estimate_duration(narration["script"], rate)
             narration_review_tokens = max(3200, 2600 + 2 * words)
             fact_review, fact_call = review_call(
-                call, out, f"review-facts-{attempt:02d}", SKILLS / "review-facts.md",
+                call, out, f"review-facts-{attempt:02d}", skill_path("review-facts.md", ledger),
                 fact_review_packet(ledger, narration), fact_review_schema(ledger), narration_review_tokens,
                 lambda value: check_fact_review(value, narration, ledger))
             prose_review, prose_call = review_call(
                 call, out, f"review-prose-{attempt:02d}", SKILLS / "review-prose.md",
                 prose_review_packet(ledger, narration, state, duration, estimate, words),
-                PROSE_REVIEW, narration_review_tokens,
+                review_schema(ledger, PROSE_REVIEW), narration_review_tokens,
                 lambda value: check_prose_review(value, narration, ledger, duration, estimate))
             cue_review, cue_review_call = review_call(
                 call, out, f"review-cues-{attempt:02d}", SKILLS / "review-cues.md",
-                cue_review_packet(ledger, narration, cues, duration), CUE_REVIEW,
+                cue_review_packet(ledger, narration, cues, duration), review_schema(ledger, CUE_REVIEW),
                 max(2600, 200 * len(cues["beats"])),
                 lambda value: check_cue_review(value, cues=cues, narration=narration, ledger=ledger))
             combined = [
@@ -992,9 +1119,10 @@ def run_topic(call, args, directory, out, topic):
             }
             save(out / f"attempt-{attempt:02d}.json", decision)
             if decision["status"] == "accepted":
+                verify_story_budget(budget, state, ledger)
                 state["attempts"].append({"attempt": attempt, "status": "accepted", "findings": []})
                 final = {
-                    "schema_version": "StoryCues/2" if "claim_support" in ledger else "StoryCues/1",
+                    "schema_version": story_version(ledger),
                     "topic": topic,
                     "bundle_sha256": ledger["bundle_sha256"],
                     "brief_sha256": ledger["brief_sha256"],
@@ -1039,8 +1167,8 @@ def run_topic(call, args, directory, out, topic):
                                   "signature": signature,
                                   "duration": None if estimate is None else
                                   {**duration, "estimated_seconds": estimate, "words": words}})
-    state.update(repair_budget=configuration["repair_budget"],
-                 repair_history=ticket_history(configuration["repair_budget"]))
+    verify_story_budget(budget, state, ledger)
+    state["repair_history"] = ticket_history(budget)
     save(terminal, state)
     return state
 
@@ -1059,11 +1187,12 @@ def _diagnose(findings):
 def audit_checks(story, ledger, duration, *, final=False, expected_sha256=None):
     """Objective checks the independent audit can run without the model."""
     findings = []
-    version = "StoryCues/2" if "claim_support" in ledger else "StoryCues/1"
+    version = story_version(ledger)
     if (final or "schema_version" in story or "ledger" in story) and (
             story.get("schema_version") != version or story.get("brief_sha256") != ledger["brief_sha256"]
             or story.get("bundle_sha256") != ledger["bundle_sha256"]
-            or story.get("ledger") != story_ledger(ledger)):
+            or story.get("ledger") != story_ledger(ledger)
+            or "evidence_policy" in ledger and story.get("intake", {}).get("ledger_sha256") != digest(story["ledger"])):
         findings.append(finding("missing_citation", "ledger", "", "Story references differ from the reviewed brief.",
                                 "Reconstruct the ledger from the bound brief.", owner="brief", source="audit"))
     if final and (not expected_sha256 or story.get("story_sha256") != expected_sha256
@@ -1107,10 +1236,12 @@ def qualify_command(args):
     directory = args.bundle if args.bundle.is_dir() else args.bundle.parent
     if not args.bundle.is_dir() and args.bundle.resolve() != (directory / "bundle.json").resolve():
         raise ValueError("supply the brief directory or its bundle.json")
-    budget = story_budget(directory, out, digest(read(directory / "bundle.json")))
+    document = read(directory / "bundle.json")
+    trial = build_ledger(document, directory) if packet_trial(document) else None
+    budget = trial["packet_budget"] if trial else story_budget(directory, out, digest(document))
     terminal = out / "terminal-outcome.json"
     if terminal.exists():
-        verify_budget(budget, read(terminal))
+        verify_story_budget(budget, read(terminal), trial or {})
     with Calls.for_tandem(out, args.tandem_root, args.lease).tandem(args.tandem_root) as call:
         topic_call = clone_call(call, out)
         try:
@@ -1137,6 +1268,9 @@ def benchmark_command(args):
         check_manifest(cases)
     cases = cases.get("accepted", cases)
     only = {item for item in args.only.split(",") if item}
+    for topic, relative in cases.items():
+        if (not only or topic in only) and packet_trial(read(args.root / relative / "bundle.json")):
+            raise ValueError("a packet trial cannot supply a benchmark approval")
     with Calls.for_tandem(out, args.tandem_root, args.lease).tandem(args.tandem_root) as call:
         save(out / "run-configuration.json", {
             "schema_version": "StoryBenchmark/1", "model": call.identity,
@@ -1224,7 +1358,9 @@ def audit_command(args):
                 continue
             directory = args.root / summary[topic]["path"]
             ledger = build_ledger(bundle, directory)
-            duration = duration_budget(bundle["request"]["delivery"], configuration["speaking_rate_wpm"],
+            if "evidence_policy" in ledger:
+                verify_story_budget(ledger["packet_budget"], terminal, ledger)
+            duration = duration_budget(ledger["request"]["delivery"], configuration["speaking_rate_wpm"],
                                        configuration["min_seconds"], configuration["max_seconds"])
             deterministic, metrics = audit_checks(story, ledger, duration, final=story_path == final,
                                                   expected_sha256=terminal.get("final_sha256"))
@@ -1247,8 +1383,10 @@ def audit_command(args):
                                   "findings": audit["findings"], "deterministic": deterministic,
                                   "metrics": metrics, "call": used,
                                   "override": "deterministic" if deterministic and audit["verdict"] == "accept" else None,
-                                  "agree": (None if pipeline not in {"accepted", "withheld"}
-                                            else (verdict == "accept") == (pipeline == "accepted"))}
+                                   "agree": (None if pipeline not in {"accepted", "withheld"}
+                                             else (verdict == "accept") == (pipeline == "accepted"))}
+                if "evidence_policy" in ledger:
+                    results[topic].update(evidence_policy=ledger["evidence_policy"], qualification_credit=0)
                 save(audit_topic_out / f"audit-{topic}.json", results[topic])
             except Exception as error:
                 results[topic] = {"audit": "reviewer_error", "pipeline": terminal.get("status"),

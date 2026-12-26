@@ -923,7 +923,7 @@ def main():
                 return
             if (args.command == "run" and args.input.is_file() and not args.raw_text
                     and (args.topic_request or read(args.input).get("schema_version")
-                         in {"TopicRequest/1", "BriefBundle/1", "BriefBundle/2"})):
+                         in {"TopicRequest/1", "BriefBundle/1", "BriefBundle/2", "PacketEvidence/1"})):
                 from researched_story import run as run_researched
 
                 run_researched(args)

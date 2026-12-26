@@ -1,0 +1,354 @@
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from copy import deepcopy
+from io import StringIO
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+try:
+    from briefgen.repair_budget import ENVIRONMENT_KEY
+    from briefgen.review_bundle import evaluate, read_packet_trial
+    from scripts.research_benchmark import make_bundle
+    from scripts.research_integrated_workflow import trial
+    import researched_story
+    import review_saved_briefs
+    import story_qualification as q
+    import storygen
+except ModuleNotFoundError as error:
+    if error.name not in {"briefgen", "briefgen.review_bundle", "scripts.research_benchmark",
+                          "scripts.research_integrated_workflow"}:
+        raise
+    q = None
+
+
+QUESTION = "What depth did the class record at noon?"
+RULE = "The gauge measures rainfall depth in millimeters."
+READING = "At noon the gauge showed 12 mm of rain."
+
+
+@unittest.skipIf(q is None, "requires the companion experimental review checkout")
+class PacketEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {"BRIEFGEN_REPAIR_LIMIT": "2"}))
+        os.environ.pop(ENVIRONMENT_KEY, None)
+        self.directory = self.root / "review"
+        self.out = self.root / "story"
+        source = self.root / "input"
+        bundle = make_bundle(source, ("depth", "citation", QUESTION, RULE, "Card 85. " + READING,
+                                      READING, "Signed card."), False)
+        content = bundle["brief"]["content"]
+        content["facts"][1].update(proposition=RULE)
+        content["conclusion"]["explanation"] = READING.replace("12", "21")
+        request, pack, draft = (bundle[k] for k in ("request", "evidence", "brief"))
+        request["material"] = [{"id": "guess", "text": "Someone guessed 21 mm.", "status": "lead"},
+                               {"id": "alternate", "text": "Assume 36 mm for another day.", "status": "hypothetical"}]
+        pack.update(material=request["material"], request_sha256=q.digest(request))
+        draft.update(request_sha256=q.digest(request), evidence_sha256=q.digest(pack))
+
+        def reviewer(label, inputs, schema, token):
+            change = {"location": "conclusion[0]", "reason": "The card records 12 mm.", "replacement": READING}
+            answer = {"basis": "Use the signed noon reading.", "unresolved": [],
+                      "findings": [change] if label == "review-01" else []}
+            return {"token": token, "id": label, "final": json.dumps(answer), "execution": True}
+
+        self.report = trial(bundle, source / "retrieval", self.directory, reviewer, packet_evidence=True)
+        self.document = q.read(self.directory / "bundle.json")
+        self.ledger = q.build_ledger(self.document, self.directory)
+        self.script = [{"id": f"u{i}", "text": text, "pause_after_ms": 0}
+                       for i, text in enumerate([QUESTION, RULE, READING], 1)]
+        self.narration = {"title": "Observing rainfall", "voice_direction": "clear", "script": self.script}
+        self.duration = q.duration_budget({}, 40, 30, 75)
+
+    def test_complete_source_key_without_assigning_every_source_to_every_fact(self):
+        ledger = self.ledger
+        original, budget = read_packet_trial(self.document, self.directory)
+        self.assertEqual(budget, ledger["packet_budget"])
+        self.assertEqual(q.story_version(ledger), "StoryCues/3")
+        self.assertNotIn("claim_support", ledger)
+        self.assertNotIn("citations", ledger)
+        self.assertEqual(ledger["facts"]["f2"]["evidence_ids"], ["s1"])
+        self.assertEqual(set(ledger["origins"]), {"s1", "s2", "alternate"})
+        saved = q.story_ledger(ledger)
+        self.assertEqual(saved["content"], original["brief"]["content"])
+        self.assertEqual(saved["material"], [original["request"]["material"][1]])
+        self.assertEqual(saved["source_records"], original["evidence"]["sources"])
+        self.assertEqual(saved["evidence_policy"], "PacketEvidence/1")
+        state = {"intake": {"answer": READING}}
+        for packet in (q.narration_packet(ledger, state, self.duration, []),
+                       q.fact_review_packet(ledger, self.narration),
+                       q.prose_review_packet(ledger, self.narration, state, self.duration, 40, 26),
+                       q.cue_review_packet(ledger, self.narration, {"beats": []}, self.duration)):
+            self.assertEqual(packet["request"], original["request"])
+            self.assertEqual(packet["brief"], saved["content"])
+            self.assertEqual(packet["evidence_policy"], saved["evidence_policy"])
+            self.assertEqual(packet["evidence_index"].keys(), {"s1", "s2"})
+            for row in original["evidence"]["passages"]:
+                pid = row["id"]
+                self.assertEqual(saved["evidence"][pid], row["quote"])
+                for key in ("start", "end", "source_id"):
+                    self.assertEqual(saved["passage_locations"][pid][key], row[key])
+                    self.assertEqual(packet["evidence_index"][pid][key], row[key])
+                self.assertEqual(packet["evidence_index"][pid]["quote"], row["quote"])
+        legacy = q.build_ledger(original, self.directory)
+        self.assertNotIn("12", q.allowed_numbers(legacy, legacy["facts"]))
+        self.assertNotIn("evidence_policy", q.story_context(legacy))
+        self.assertEqual(q.skill_path("review-facts.md", legacy), q.SKILLS / "review-facts.md")
+        self.assertEqual(q.fact_review_schema(legacy), q.FACT_REVIEW)
+        for schema in (q.PROSE_REVIEW, q.CUE_REVIEW):
+            self.assertEqual(q.review_schema(legacy, schema), schema)
+            props = q.review_schema(ledger, schema)["properties"]["findings"]["items"]["properties"]
+            self.assertNotIn("fact_ids", props)
+            self.assertNotIn("missing_citation", props["kind"]["enum"])
+        with self.assertRaises(ValueError):
+            q.check_narration(self.narration, legacy, self.duration)
+
+    def test_native_statement_hints_survive_without_changing_story_permissions(self):
+        original = self.document["reviewed_bundle"]
+        change = {"location": "conclusion[0]", "reason": "Recover the signed reading.", "grounds": [],
+                  "add_evidence": [{"source": "s2", "quote": "12 mm of rain"}]}
+        answer = {"basis": "The record supplies the value.", "findings": [change], "unresolved": []}
+        _, bound = evaluate(original, self.directory / "retrieval", q.digest(original),
+                            json.dumps(answer), execution=True)
+        legacy = q.build_ledger(bound, self.directory)
+        self.assertEqual(q.story_version(legacy), "StoryCues/2")
+        self.assertEqual(set(legacy["claim_support"]), {"conclusion[0]"})
+        answer["findings"] = []
+
+        def reviewer(label, inputs, schema, token):
+            return {"token": token, "id": label, "final": json.dumps(answer), "execution": True}
+
+        nxt = self.root / "rereview"
+        trial(bound, self.directory / "retrieval", nxt, reviewer, packet_evidence=True)
+        ledger = q.build_ledger(q.read(nxt / "bundle.json"), nxt)
+        self.assertEqual(q.story_version(ledger), "StoryCues/3")
+        for record in (q.story_ledger(ledger), q.story_context(ledger)):
+            self.assertEqual(record["statement_citations"], {"conclusion[0]": ["s2"]})
+            self.assertNotIn("claim_support", record)
+        self.assertEqual(q.allowed_numbers(ledger, []), {"12"})
+
+    def test_spoken_numerals_use_the_reviewed_lesson_only(self):
+        self.assertEqual(q.allowed_numbers(self.ledger, []), {"12"})
+        self.assertEqual(q.check_narration(self.narration, self.ledger, self.duration)[0], [])
+        for value in ("21 mm", "85 mm", "36 mm", "85mm", "21.5mm", "−12mm", ".12mm", "12e3mm"):
+            narration = deepcopy(self.narration)
+            narration["script"][-1]["text"] = READING.replace("12 mm", value)
+            findings, _ = q.check_narration(narration, self.ledger, self.duration)
+            self.assertEqual([f["kind"] for f in findings], ["numeric"], value)
+        self.assertEqual(q.lesson_numerals("s2: 12mm, 1,700.5kWh, 7.6e2 and -.5."), {"12", "1700.5", "7.6e2", "-0.5"})
+        self.assertEqual(q.lesson_numerals("M 6; 1.44Mw; 10²; 10⁻³."), {"6", "1.44", "10²", "10⁻³"})
+        self.assertEqual(q.lesson_numerals("3,000x at the 25th percentile"), {"3000", "25"})
+        self.assertEqual(q.numeric_tokens("25th; 12 mm; 1.44Mw"), {"12"})
+        self.script[1]["fact_ids"] = []
+        with self.assertRaises(ValueError):
+            q.check_narration(self.narration, self.ledger, self.duration)
+
+    def test_card_number_cannot_supply_a_measurement_in_the_title_or_picture(self):
+        self.narration["title"] = "Recording 85 mm"
+        issues, _ = q.check_narration(self.narration, self.ledger, self.duration)
+        self.assertEqual([(row["owner"], row["location"]) for row in issues], [("narration", "title")])
+        beats = self.beats()
+        for quantity, expected in (("85mm", ["beats/b3"]), ("12 mm", [])):
+            beats[-1]["description"] = f"Label the gauge reading {quantity}."
+            issues, _ = q.check_cues({"beats": beats}, self.narration, self.ledger, self.duration)
+            self.assertEqual([row["location"] for row in issues], expected)
+
+    def review(self):
+        return {"claims": [{"utterance_id": u["id"], "quote": u["text"], "basis": "The record agrees.",
+                            "verdict": "supported"} for u in self.script], "findings": []}
+
+    def test_spoken_review_retains_the_actual_objection_and_requires_coverage(self):
+        def check(record):
+            return q.check_fact_review(record, self.narration, self.ledger)
+        self.assertEqual(check(self.review())["status"], "accept")
+        review = self.review()
+        for verdict in ("contradicted", "unsupported", "out_of_scope"):
+            review["claims"][-1].update(verdict=verdict, basis="Test objection.")
+            result = check(review)
+            self.assertEqual(result["status"], "reject")
+            issue, = result["findings"]
+            self.assertEqual((issue["location"], issue["quote"], issue["kind"]), ("script/u3", READING, verdict))
+            self.assertEqual(issue["observation"], "Test objection.")
+        for bad in ({"fact_ids": ["f2"]}, {"claim_locations": []}, {"quote": "At midnight."},
+                    {"quote": "12 Mm"}, {"basis": ""}):
+            review = self.review()
+            review["claims"][-1].update(bad)
+            with self.assertRaises(ValueError):
+                check(review)
+        review = self.review()
+        review["claims"].pop()
+        with self.assertRaisesRegex(ValueError, "cover every"):
+            check(review)
+
+    def test_two_objections_in_one_utterance_reach_the_repair_together(self):
+        self.script[-1]["text"] = "Card 85 records rain. The gauge showed 21 mm."
+        review = self.review()
+        review["claims"][-1].update(quote="Card 85 records rain.", verdict="out_of_scope",
+                                    basis="The card number was not taught.")
+        review["claims"].append({"utterance_id": "u3", "quote": "21 mm",
+                                 "verdict": "contradicted", "basis": "The card says 12 mm."})
+        for explicit in (False, True):
+            if explicit:
+                review["findings"] = [{"kind": "out_of_scope", "location": "script/u3",
+                                       "quote": "Card 85 records rain.", "observation": "Extraneous.",
+                                       "correction": "Keep just the measured depth."}]
+            result = q.check_fact_review(review, self.narration, self.ledger)
+            self.assertEqual(result["status"], "reject")
+            self.assertEqual([row["quote"] for row in result["findings"]], ["Card 85 records rain.", "21 mm"])
+            self.assertEqual(result["findings"][1]["observation"], "The card says 12 mm.")
+            if explicit:
+                self.assertEqual(result["findings"][0], review["findings"][0])
+
+    def test_legacy_cli_and_saved_planner_withhold_before_model_use(self):
+        with self.assertRaises(ValueError):
+            review_saved_briefs.review_topic(self.out, None, self.directory, {}, "rain", profile="scoped")
+        cases = self.root / "cases.json"
+        q.save(cases, {"rain": self.directory.name})
+        args = q.parser().parse_args(["benchmark", "--cases", str(cases), "--root", str(self.root),
+                                      "--out", str(self.root / "benchmark")])
+        with patch.object(q.Calls, "for_tandem") as model, self.assertRaisesRegex(ValueError, "benchmark approval"):
+            q.benchmark_command(args)
+        model.assert_not_called()
+        for command, result in (("brief-intake", "intake-outcome.json"), ("run", "terminal-outcome.json")):
+            out = self.root / command
+            args = ["storygen", command, str(self.directory / "bundle.json"), "--out", str(out)]
+            with patch("sys.argv", args), patch.object(researched_story, "Calls") as model, \
+                    redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                storygen.main()
+                model.assert_not_called()
+            self.assertEqual(q.read(out / result)["status"], "unsupported_brief_version")
+
+    def test_changed_review_or_role_blocks_before_runtime_selection(self):
+        document = deepcopy(self.document)
+        document["reviewed_bundle"]["request"]["material"][1]["status"] = "approved"
+        for change in (document, {**self.document, "schema_version": "BriefBundle/1"},
+                       {**self.document, "outcome_sha256": "0" * 64}):
+            q.save(self.directory / "bundle.json", change)
+            with patch.object(q.Calls, "for_tandem") as model, self.assertRaises(ValueError):
+                q.qualify_command(self.args())
+            model.assert_not_called()
+        q.save(self.directory / "bundle.json", self.document)
+        next((self.directory / "retrieval").glob("*.raw")).write_bytes(b"altered")
+        with self.assertRaisesRegex(ValueError, "snapshot"):
+            q.build_ledger(self.document, self.directory)
+
+    def args(self):
+        return q.parser().parse_args(["qualify", str(self.directory), "--out", str(self.out),
+                                      "--speaking-rate", "40", "--min-seconds", "30", "--max-seconds", "75"])
+
+    def beats(self):
+        return [{"id": f"b{i}", "utterance_id": u["id"], "phrase": " ".join(u["text"].split()[:2]),
+                 "description": "Show the observation card.", "relationship_ids": [], "visual_kind": "shapes"}
+                for i, u in enumerate(self.script, 1)]
+
+    def test_lost_brief_ticket_during_narration_does_not_restart_the_budget(self):
+        ledger = Path(self.report["repair_budget"]["ledger"])
+
+        def call(name, skill, packet, schema, limit):
+            if name == "intake-answer":
+                return {"answer": READING, "gap": None}
+            if name == "intake-complete":
+                return {"status": "complete", "reason": "A noon reading."}
+            self.assertEqual(name, "author-narration-01")
+            ledger.unlink()
+            self.script[-1]["text"] = "The gauge recorded 85 mm."
+            return self.narration
+
+        call.identity = {"fixture": True}
+        with self.assertRaisesRegex(ValueError, "prior tickets"):
+            q.run_topic(call, self.args(), self.directory, self.out, "review")
+        self.assertFalse(ledger.exists())
+        self.assertFalse((self.out / "final.json").exists())
+
+    def test_qualification_resumes_without_calls_and_audits_provenance(self):
+        beats = self.beats()
+        wrong = deepcopy(self.narration)
+        wrong["script"][2]["text"] = READING.replace("12 mm", "85mm")
+        responses = {
+            "intake-answer": {"answer": READING, "gap": None},
+            "intake-complete": {"status": "complete", "reason": "A noon reading."},
+            "author-narration-01": wrong, "author-narration-02": self.narration,
+            "author-cues-02": {"beats": beats}, "review-facts-02": self.review(),
+            "review-prose-02": {"coverage": [
+                {"requirement": k, "status": "covered" if k == "conclusion" else "not_applicable",
+                 "quote": READING, "basis": "Fixture."} for k in q.COVERAGE_NAMES], "claims": [
+                {"location": "script/" + u["id"], "quote": u["text"], "verdict": "clear", "basis": "Clear."}
+                for u in self.script], "findings": []},
+            "review-cues-02": {"checks": [
+                {"beat_id": b["id"], "cue_quote": b["phrase"], "description_quote": b["description"],
+                 "relationship_ids": [], "verdict": "supported", "basis": "Matches."}
+                for b in beats], "coverage": [], "findings": []},
+        }
+
+        def call(name, skill, packet, schema, limit):
+            if name.startswith("intake-"):
+                self.assertNotIn("evidence_index", packet)
+            else:
+                self.assertEqual(packet["evidence_index"]["s2"]["quote"], "Card 85. " + READING)
+            if name.startswith(("author-narration", "review-facts")):
+                self.assertEqual(skill.parent, q.SKILLS / "packet")
+            return q.validate(schema, responses.pop(name))
+
+        call.identity = {"fixture": True}
+        server = type("Server", (), {"tandem": lambda self, root: nullcontext(call)})()
+        with patch.object(q.Calls, "for_tandem", return_value=server), \
+                patch.object(q, "clone_call", return_value=call), redirect_stdout(StringIO()):
+            q.qualify_command(self.args())
+            self.assertFalse(responses)
+            q.qualify_command(self.args())
+        state = q.read(self.out / "terminal-outcome.json")
+        self.assertEqual(state["status"], "accepted", state)
+        self.assertEqual(state["qualification_credit"], 0)
+        self.assertFalse(state["render_submitted"] or state["delivery_authorized"])
+        self.assertEqual(state["repair_budget"], self.report["repair_budget"])
+        self.assertEqual(state["repair_tickets"], [{"attempt": 2, "ticket": 2}])
+        self.assertEqual(state["repair_history"][:1], self.report["repair_history"])
+        story = q.read(self.out / "final.json")
+        self.assertEqual(story["schema_version"], "StoryCues/3")
+        self.assertEqual(story["ledger"], q.story_ledger(self.ledger))
+        self.assertEqual(story["intake"]["ledger_sha256"], q.digest(story["ledger"]))
+        self.assertEqual(story["script"], self.script)
+        for field, bad in (("delivery_authorized", True), ("render_submitted", True),
+                           ("qualification_credit", 1), ("evidence_policy", "BriefBundle/1"),
+                           ("repair_history", []), ("repair_history", state["repair_history"][:1])):
+            q.save(self.out / "terminal-outcome.json", {**state, field: bad})
+            with patch.object(q.Calls, "for_tandem") as runtime, self.assertRaises(ValueError):
+                q.qualify_command(self.args())
+            runtime.assert_not_called()
+        q.save(self.out / "terminal-outcome.json", state)
+
+        def audit(name, skill, packet, schema, limit):
+            self.assertEqual(packet["evidence_policy"], "PacketEvidence/1")
+            self.assertEqual(packet["evidence_index"]["s2"]["quote"], "Card 85. " + READING)
+            self.assertEqual(packet["story"]["script"], self.script)
+            self.assertNotIn("outcome", packet)
+            return {"verdict": "accept", "findings": []}
+
+        q.save(self.root / "summary.json", {self.out.name: {"path": self.directory.name}})
+        q.save(self.root / "run-configuration.json", {"speaking_rate_wpm": 40, "min_seconds": 30, "max_seconds": 75})
+        args = q.parser().parse_args(["audit", "--run", str(self.root), "--root", str(self.root),
+                                      "--out", str(self.root / "audit")])
+        server = type("Server", (), {"tandem": lambda self, root: nullcontext(audit)})()
+        with patch.object(q.Calls, "for_tandem", return_value=server):
+            q.audit_command(args)
+        record = q.read(args.out / "audit.json")[self.out.name]
+        self.assertEqual(record["audit"], "accept", record)
+        self.assertEqual(record["qualification_credit"], 0)
+        self.assertEqual(record["deterministic"], [])
+        for field in ("evidence_policy", "passage_locations", "source_records", "material", "content", "evidence"):
+            changed = deepcopy(story)
+            del changed["ledger"][field]
+            pin = changed["story_sha256"] = q.digest({k: v for k, v in changed.items() if k != "story_sha256"})
+            problems, _ = q.audit_checks(changed, self.ledger, self.duration, final=True, expected_sha256=pin)
+            self.assertIn("ledger", [row["location"] for row in problems])
+        changed = deepcopy(story)
+        changed["intake"]["ledger_sha256"] = "0" * 64
+        pin = changed["story_sha256"] = q.digest({k: v for k, v in changed.items() if k != "story_sha256"})
+        problems, _ = q.audit_checks(changed, self.ledger, self.duration, final=True, expected_sha256=pin)
+        self.assertEqual([row["location"] for row in problems], ["ledger"])
+        Path(state["repair_budget"]["ledger"]).unlink()
+        with self.assertRaisesRegex(ValueError, "prior tickets"):
+            q.run_topic(call, self.args(), self.directory, self.out, "review")

@@ -47,8 +47,9 @@ def check_gate(directory, manifest, model):
 def review_topic(out, call, directory, qualification, topic, *, profile):
     original = read(directory / "bundle.json")
     check_bundle(original)
-    if original.get("schema_version") == "BriefBundle/2" or "claim_citations" in original:
-        raise ValueError("the legacy repair planner cannot preserve statement citations")
+    if (original.get("schema_version", "BriefBundle/1") != "BriefBundle/1"
+            or "claim_citations" in original or "reviewed_bundle" in original):
+        raise ValueError("the legacy repair planner requires a BriefBundle/1 approval")
     original_hash = digest(original)
     if original_hash != qualification["bundle_sha256"]:
         raise ValueError("the frozen brief changed after the gate")

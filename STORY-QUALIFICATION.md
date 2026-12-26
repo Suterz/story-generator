@@ -57,6 +57,42 @@ receipt. A `BriefBundle/1` retains the ordinary `StoryCues/1` format.
 The renderer and legacy repair path withhold v2 input. Live generation
 requires independent qualification and a compatible runtime.
 
+## Experimental whole-packet support
+
+`PacketEvidence/1` is a separate research handoff from Brief Generator
+`56fc382` or compatible. Keep the trial directory, including its review
+receipts, retrieval snapshots and original repair ledger. Only the
+renderer-free reader accepts this wrapper. It checks the final clearance
+against the reviewed revision before authoring. The production commands,
+saved approval planner and qualification benchmark refuse it.
+
+The `StoryCues/3` script has no per-utterance citation lists. The fact
+review still identifies each claim by utterance and verbatim words,
+explains its basis and can request a specific correction. It receives
+the complete brief, original request with caller statuses, checked
+calculations and retained quotations. Draft links serve as hints.
+Preserve explicit attribution when the caller asks for it.
+
+Python limits numerals in the title, script and cue descriptions to
+values in the lesson and its calculations. The fact and cue reviews
+must check what those values measure, which case they belong to and
+whether an assumed value is being presented as an observation. The
+saved ledger and policy are checked again at audit. This trial carries
+zero qualification credit. Keep live generation disabled pending
+reviewer qualification and runtime compatibility.
+
+Run the offline comparison with the companion checkout and tokenizer
+library on `PYTHONPATH`:
+
+```bash
+python3 -B measure_packet_evidence.py --archive "$RECEIPTS" --source "$COHORT_ROOT" \
+  --tokenizer "$TOKENIZER" --out "$RESULT"
+```
+
+This replays scripted briefs, uses lesson sections as sample utterances
+and measures prompt sizes and deterministic checks. It makes no model
+calls.
+
 ## Duration
 
 The estimate uses the declared speaking rate (default 150 words per minute)
