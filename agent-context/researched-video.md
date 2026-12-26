@@ -1,5 +1,19 @@
 # Researched video staging
 
+## 2026-12-26 — Check the accepted story against the reviewed attempt
+
+At 09:00:52 UTC a scripted `StoryCues/3` resume accepted changes to the
+unit, title, beat description, recovered answer and review digest when the
+final and its terminal digest agreed with each other. The accepted attempt
+still identified the original narration and cues. Use those saved outputs,
+the configuration and intake to reconstruct the final for resume and audit.
+This also covers cue-only repairs, which can reuse earlier narration.
+
+All five changed finals now fail even with a matching terminal digest.
+A changed saved narration fails against its attempt digest. The valid
+cue-only repair resumes and passes audit. All 147 tests passed. This checks
+artifact fidelity; factual judgments still depend on the reviewers.
+
 ## 2026-12-26 — Recover the answer from every part of the lesson
 
 At 08:36 UTC `ec08691` sent identical intake and disputed-gap requests

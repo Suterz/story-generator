@@ -542,12 +542,12 @@ class PacketEvidenceTests(unittest.TestCase):
 
     def test_qualification_resumes_without_calls_and_audits_provenance(self):
         beats = self.beats()
-        wrong = deepcopy(self.narration)
-        wrong["script"][2]["text"] = READING.replace("12 mm", "85mm")
+        wrong = deepcopy(beats)
+        wrong[-1]["description"] = "Show 85 mm on the gauge."
         responses = {
             "intake-answer": {"answer": READING, "gap": None},
             "intake-complete": {"status": "complete", "reason": "A noon reading."},
-            "author-narration-01": wrong, "author-narration-02": self.narration,
+            "author-narration-01": self.narration, "author-cues-01": {"beats": wrong},
             "author-cues-02": {"beats": beats}, "review-facts-02": self.review(),
             "review-prose-02": self.prose_review(self.narration),
             "review-cues-02": self.cue_review(beats),
@@ -619,11 +619,43 @@ class PacketEvidenceTests(unittest.TestCase):
         self.assertEqual(record["deterministic"], [])
         path = self.out / "attempt-02.json"
         decision = q.read(path)
+        self.assertEqual(decision["narration_call"], "author-narration-01")
+        self.assertEqual(decision["cues_call"], "author-cues-02")
         q.save(path, dict(decision, repair_sha256="0" * 64))
         with patch.object(q.Calls, "for_tandem", return_value=server), self.assertRaisesRegex(
                 ValueError, "accepted attempt"):
             q.audit_command(args)
         q.save(path, decision)
+        for field in ("script", "title", "beats", "intake", "reviews"):
+            altered = deepcopy(story)
+            if field == "script":
+                altered["script"][-1]["text"] = READING.replace("12 mm", "12 m")
+            elif field == "title":
+                altered["title"] = "The heaviest storm on record"
+            elif field == "beats":
+                altered["beats"][-1]["description"] = "Show 12 m on the gauge."
+            elif field == "intake":
+                altered["intake"]["answer"] = "The heaviest storm on record."
+            else:
+                altered["reviews"]["facts"] = "0" * 64
+            altered["story_sha256"] = q.digest({k: v for k, v in altered.items() if k != "story_sha256"})
+            q.save(self.out / "final.json", altered)
+            q.save(self.out / "terminal-outcome.json", dict(state, final_sha256=altered["story_sha256"]))
+            with self.subTest(field=field):
+                with patch.object(q.Calls, "for_tandem") as runtime, self.assertRaisesRegex(
+                        ValueError, "final story differs from the accepted attempt"):
+                    q.qualify_command(self.args())
+                runtime.assert_not_called()
+                with patch.object(q.Calls, "for_tandem", return_value=server), self.assertRaisesRegex(
+                        ValueError, "final story differs from the accepted attempt"):
+                    q.audit_command(args)
+        q.save(self.out / "final.json", story)
+        q.save(self.out / "terminal-outcome.json", state)
+        narration_path = self.out / "narration-01.json"
+        q.save(narration_path, dict(self.narration, title="A storm"))
+        with self.assertRaisesRegex(ValueError, "authoring outputs differ from the accepted attempt"):
+            q.run_topic(call, self.args(), self.directory, self.out, "review")
+        q.save(narration_path, self.narration)
         for field in ("evidence_policy", "passage_locations", "source_records", "material", "content", "evidence"):
             changed = deepcopy(story)
             del changed["ledger"][field]

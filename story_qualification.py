@@ -1103,6 +1103,56 @@ def story_version(ledger):
     return "StoryCues/2" if "claim_support" in ledger else "StoryCues/1"
 
 
+def reviewed_story(ledger, configuration, intake, narration, cues, decision):
+    """Assemble the final from the exact authoring outputs and the three review decisions."""
+    if (decision["status"] != "accepted" or decision["findings"]
+            or digest(narration) != decision["narration_sha256"] or digest(cues) != decision["cues_sha256"]):
+        raise ValueError("authoring outputs differ from the accepted attempt")
+    final = {
+        "schema_version": story_version(ledger),
+        "topic": configuration["topic"],
+        "bundle_sha256": ledger["bundle_sha256"],
+        "brief_sha256": ledger["brief_sha256"],
+        "title": narration["title"],
+        "voice_direction": narration["voice_direction"],
+        "script": narration["script"],
+        "beats": cues["beats"],
+        "signature": configuration["signature"],
+        "duration": decision["duration"],
+        "ledger": story_ledger(ledger),
+        "intake": intake,
+        "reviews": {"facts": decision["fact_review_sha256"], "prose": decision["prose_review_sha256"],
+                    "cues": decision["cue_review_sha256"]},
+        "configuration_sha256": digest(configuration),
+    }
+    return {**final, "story_sha256": digest(final)}
+
+
+def saved_packet_story(out, ledger, state, decision):
+    """Rebuild independently of final.json. A cue repair can reuse earlier narration."""
+    def authored(kind):
+        name = decision[kind + "_call"]
+        match = re.fullmatch(rf"author-{kind}-([0-9]{{2}})(?:-retry1)?", name)
+        if (not match or not 1 <= int(match[1]) <= decision["attempt"]
+                or kind == "cues" and int(match[1]) != decision["attempt"]):
+            raise ValueError(f"invalid {kind} call on accepted attempt")
+        return read(out / f"{kind}-{match[1]}.json")
+
+    try:
+        configuration = read(out / "configuration.json")
+        intake = read(out / "intake.json")
+        if (digest(configuration) != state["configuration_sha256"] or configuration["topic"] != state["topic"]
+                or configuration["bundle_sha256"] != ledger["bundle_sha256"]
+                or configuration["repair_budget"] != ledger["packet_budget"]
+                or state["bundle_sha256"] != ledger["bundle_sha256"] or state["brief_sha256"] != ledger["brief_sha256"]
+                or intake != state["intake"] or digest(intake) != state["intake_sha256"]
+                or intake["ledger_sha256"] != digest(story_ledger(ledger))):
+            raise ValueError("accepted attempt has different intake or configuration")
+        return reviewed_story(ledger, configuration, intake, authored("narration"), authored("cues"), decision)
+    except (OSError, KeyError, TypeError) as error:
+        raise ValueError("missing or invalid record for accepted attempt") from error
+
+
 def verify_story_budget(budget, state, ledger, out):
     if "evidence_policy" not in ledger:
         verify_budget(budget, state)
@@ -1131,10 +1181,19 @@ def verify_story_budget(budget, state, ledger, out):
         n = len(attempts)
         path = out / f"attempt-{n:02d}.json"
         decision = read(path) if path.is_file() else {}
-        if (n != len(tickets) + 1 or attempts[-1].get("status") != "accepted"
+        if (n != len(tickets) + 1 or attempts[-1] != {"attempt": n, "status": "accepted", "findings": []}
+                or state.get("findings") != []
                 or decision.get("attempt") != n or decision.get("status") != "accepted"
                 or decision.get("repair_sha256") != digest([state["repair_history"], tickets])):
-            raise ValueError("story repair history differs from the accepted attempt")
+            raise ValueError("story receipt differs from the accepted attempt")
+        expected = saved_packet_story(out, ledger, state, decision)
+        final = out / "final.json"
+        if (not final.is_file() or digest(read(final)) != digest(expected)
+                or state.get("final_sha256") != expected["story_sha256"]
+                or state.get("duration") != expected["duration"]):
+            raise ValueError("final story differs from the accepted attempt")
+    elif (out / "terminal-outcome.json").is_file() and (out / "final.json").exists():
+        raise ValueError("packet trial final has no accepted attempt")
 
 
 def run_topic(call, args, directory, out, topic):
@@ -1267,25 +1326,10 @@ def run_topic(call, args, directory, out, topic):
             save(out / f"attempt-{attempt:02d}.json", decision)
             if decision["status"] == "accepted":
                 verify_story_budget(budget, state, ledger, out)
+                final = reviewed_story(ledger, configuration, state["intake"], narration, cues, decision)
+                if "evidence_policy" in ledger and final != saved_packet_story(out, ledger, state, decision):
+                    raise ValueError("draft differs from the accepted attempt")
                 state["attempts"].append({"attempt": attempt, "status": "accepted", "findings": []})
-                final = {
-                    "schema_version": story_version(ledger),
-                    "topic": topic,
-                    "bundle_sha256": ledger["bundle_sha256"],
-                    "brief_sha256": ledger["brief_sha256"],
-                    "title": narration["title"],
-                    "voice_direction": narration["voice_direction"],
-                    "script": narration["script"],
-                    "beats": cues["beats"],
-                    "signature": signature,
-                    "duration": {**duration, "estimated_seconds": estimate, "words": words},
-                    "ledger": story_ledger(ledger),
-                    "intake": state["intake"],
-                    "reviews": {"facts": digest(fact_review), "prose": digest(prose_review),
-                                "cues": digest(cue_review)},
-                    "configuration_sha256": digest(configuration),
-                }
-                final["story_sha256"] = digest(final)
                 save(out / "final.json", final)
                 state.update(status="accepted", final_sha256=final["story_sha256"],
                              duration=final["duration"], findings=[])
