@@ -218,10 +218,10 @@ def build_ledger(bundle, directory):
     if len(set(section_ids)) != len(section_ids):
         raise ValueError("duplicate teaching section IDs")
     verify_teaching_order(sections, facts)
-    approved_material = {row["id"]: row["text"] for row in pack["material"]
-                         if row["status"] in {"approved", "hypothetical"}}
+    material = [row for row in pack["material"] if row["status"] in {"approved", "hypothetical"}]
     calculations = index(content["derivations"])
-    origins = {**{key: row["quote"] for key, row in passages.items()}, **approved_material,
+    origins = {**{key: row["quote"] for key, row in passages.items()},
+               **{row["id"]: row["text"] for row in material},
                **{key: equation_text(row["expression"], row["result"]) for key, row in calculations.items()}}
     requirements = index(bundle["assignment"]["requirements"])
 
@@ -284,7 +284,7 @@ def build_ledger(bundle, directory):
         "sources": {key: row["publisher"] for key, row in sources.items()},
         "passage_sources": {key: sources[row["source_id"]]["publisher"] for key, row in passages.items()},
         "origins": origins,
-        "approved_material": approved_material,
+        "material": material,
         "requirements": requirements,
         "bundle_sha256": digest(bundle),
         "brief_sha256": digest(brief),
@@ -391,12 +391,10 @@ def fact_review_schema(ledger):
     return schema
 
 
-def statement_context(ledger):
-    """Keep citation boundaries while sending every original source once, including continuations."""
-    if "claim_support" not in ledger:
-        return {}
+def story_context(ledger):
+    """Keep caller status in the request and supply each complete excerpt once."""
     return {"request": ledger["request"], "brief": ledger["content"],
-            "claim_support": ledger["claim_support"],
+            **({"claim_support": ledger["claim_support"]} if "claim_support" in ledger else {}),
             "evidence_index": {key: {"publisher": ledger["passage_sources"][key], "quote": quote}
                                for key, quote in ledger["evidence"].items()}}
 
@@ -412,8 +410,8 @@ def story_ledger(ledger):
                  visible_relationships=content["visible_relationships"])
     if "claim_support" in ledger:
         saved["claim_support"] = ledger["claim_support"]
-        saved["material"] = [item for item in ledger["request"]["material"]
-                             if item["id"] in ledger["approved_material"]]
+    if "claim_support" in ledger or ledger["material"]:
+        saved["material"] = ledger["material"]
     return saved
 
 
@@ -435,9 +433,7 @@ def bound_cues_schema(relationship_ids, limit):
 
 def narration_packet(ledger, state, duration, repairs):
     return {
-        "request": ledger["request"],
-        "brief": ledger["content"],
-        **statement_context(ledger),
+        **story_context(ledger),
         "intake": {"answer": state["intake"]["answer"]},
         "duration": duration,
         "required_repairs": repairs,
@@ -513,9 +509,7 @@ def author_narration(call, out, ledger, state, duration, revision, repairs, prev
 def author_cues(call, out, ledger, narration, duration, revision, repairs, previous=None):
     estimate, words = estimate_duration(narration["script"], duration["speaking_rate_wpm"])
     packet = {
-        "request": ledger["request"],
-        "relationships": ledger["content"]["visible_relationships"],
-        **statement_context(ledger),
+        **story_context(ledger),
         "script": narration["script"],
         "duration": {**duration, "estimated_seconds": estimate, "words": words},
         "beat_limit": cue_limit(duration),
@@ -596,57 +590,23 @@ def check_cues(cues, narration, ledger, duration):
 
 
 def fact_review_packet(ledger, narration):
+    packet = story_context(ledger)
+    packet["evidence_index"].update({key: {"publisher": "derivation", "quote": ledger["origins"][key]}
+                                     for key in ledger["calculations"]})
+    packet["script"] = cited_script(narration, ledger)
+    return packet
+
+
+def cited_script(narration, ledger):
+    fields = ("id", "text", "fact_ids")
     if "claim_support" in ledger:
-        return {**statement_context(ledger), "script": [
-            {key: row[key] for key in ("id", "text", "fact_ids", "claim_locations")}
-            for row in narration["script"]]}
-    facts = {}
-    for fid, row in ledger["facts"].items():
-        facts[fid] = {
-            "proposition": row["proposition"],
-            "scope": row["scope"],
-            "evidence_ids": row["evidence_ids"],
-            "evidence": [{"id": key, "quote": ledger["evidence"].get(key, ledger["origins"][key])}
-                         for key in row["evidence_ids"] if key in ledger["origins"]],
-        }
-    evidence_index = {
-        key: {"publisher": ledger["passage_sources"].get(key, ""),
-              "quote": (quote[:280] + "…") if len(quote) > 280 else quote}
-        for key, quote in ledger["evidence"].items()
-    }
-    evidence_index.update({key: {"publisher": "approved material", "quote": text}
-                           for key, text in ledger["approved_material"].items()})
-    evidence_index.update({key: {"publisher": "derivation", "quote": ledger["origins"][key]}
-                           for key in ledger["calculations"]})
-    return {
-        "question": ledger["request"]["question"],
-        "audience": ledger["request"]["audience"],
-        "facts": facts,
-        "evidence_index": evidence_index,
-        "example": ledger["example"],
-        "transfer": ledger["transfer"],
-        "derivations": ledger["derivations"],
-        "script": [{"id": row["id"], "text": row["text"], "fact_ids": row["fact_ids"]}
-                   for row in narration["script"]],
-    }
+        fields += ("claim_locations",)
+    return [{key: row[key] for key in fields} for row in narration["script"]]
 
 
 def prose_review_packet(ledger, narration, state, duration, estimate, words):
     return {
-        "request": ledger["request"],
-        "brief": {
-            "facts": [{"id": row["id"], "proposition": row["proposition"], "scope": row["scope"]}
-                      for row in ledger["content"]["facts"]],
-            "terms": ledger["terms"],
-            "introduction": ledger["content"]["introduction"],
-            "steps": ledger["content"]["steps"],
-            "conclusion": ledger["content"]["conclusion"],
-            "example": ledger["example"],
-            "transfer": ledger["transfer"],
-            "derivations": ledger["derivations"],
-            "visible_relationships": ledger["content"]["visible_relationships"],
-        },
-        **statement_context(ledger),
+        **story_context(ledger),
         "intake": {"answer": state["intake"]["answer"]},
         "script": narration["script"],
         "duration": {**duration, "estimated_seconds": estimate, "words": words},
@@ -654,12 +614,9 @@ def prose_review_packet(ledger, narration, state, duration, estimate, words):
 
 
 def cue_review_packet(ledger, narration, cues, duration):
-    fields = ("id", "text", "fact_ids", "claim_locations") if "claim_support" in ledger else ("id", "text")
     return {
-        "request": ledger["request"],
-        "relationships": ledger["content"]["visible_relationships"],
-        **statement_context(ledger),
-        "script": [{key: row[key] for key in fields} for row in narration["script"]],
+        **story_context(ledger),
+        "script": cited_script(narration, ledger),
         "beats": cues["beats"],
         "duration": duration,
     }
@@ -1272,8 +1229,7 @@ def audit_command(args):
             deterministic, metrics = audit_checks(story, ledger, duration, final=story_path == final,
                                                   expected_sha256=terminal.get("final_sha256"))
             packet = {
-                "request": bundle["request"], "brief": bundle["brief"]["content"],
-                **statement_context(ledger),
+                **story_context(ledger),
                 "story": {"title": story["title"], "script": story["script"],
                           "beats": story["beats"], "duration": {**duration, **metrics["narration"]}},
             }

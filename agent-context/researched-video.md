@@ -1,5 +1,57 @@
 # Researched video staging
 
+## 2026-12-26 — Preserve caller status and full quotations in story review
+
+At 00:32:44 UTC `8f1ac84` sent identical fact reviews for a recorded
+30 cm measurement and a hypothetical 30 cm measurement. Both appeared
+as “approved material”. Neither saved story ledger included the item.
+At 00:37:09 the two scripted web jobs had different bundle identities
+but identical spoken fact packets and v9 fact checks. In the 33 original
+briefs all 111 passage previews were cut short; 22 complete quotations
+were unavailable even after checking the repeated fact attachments.
+
+Test whether one representation per source preserves this distinction.
+Use Brief Generator `2cafbbd` for ID uniqueness and input validation.
+Show the whole request, brief and passage index at narration, cues,
+their reviews and audit. Preserve the equation display in fact review.
+Keep the ordinary fact IDs, individual statement references and approved
+or hypothetical givens in the saved ledger. V9 now supplies the original
+caller record and any operand used only by a cited calculation. Keep the
+separate teaching check limited to recovering the lesson's own answer.
+
+* The paired fact packets now differ only in the status. With fixed
+  replies `prepare --web`, `qualify` and `storygen.py brief-intake` v9
+  carried that status through three jobs, including one with competing
+  caller IDs. All three resumed without another model call or repair.
+  Omitting, reversing or changing the status to a lead failed all nine
+  story resumes even with a matching outer digest. An intake objection
+  returned the precise fact for repair. Lead and uncertain operands
+  failed before the v9 model opened.
+* Across those 33 historical originals and 26 transfer inputs, 169/169
+  excerpts were complete, 33 calculations retained, and all fact
+  permissions unchanged. Only three eligible caller ledgers changed.
+  Spoken fact prompts fell from 196,339 to 194,764 Q8 tokens in total
+  (historical −9,240; transfer +7,665).
+* For the 33 prospective controls including nine statement references,
+  231/231 author, review and repair packets contained the full context,
+  up from 35. Removing duplicate visible relationships saved 5,949
+  tokens. Keep the complete view despite a total increase from 717,796
+  to 1,009,409 (+40.6%). The longest prompt was 7,748. The smallest
+  remaining margin was 3,028 tokens with the Q8 research reserve or
+  590 with a 12,288 context and the story stage's output allowance.
+  This uses section text as narration, placeholder beats and one repair
+  per author. Only one script fit the 35–75 second window. These are
+  sizing fixtures, with no evidence yet about spoken quality or duration.
+
+Receipts: `reports-1214/integrated-material-v1/`, `validation.json`
+(`4849b48a…a75e8b9b`), `role-cli.json` (`85fb51af…e5848395`),
+`size-before.json` and `size-final.json` (`5765b9a4…7015d673`).
+The preliminary `after.json` probe mutated its own saved-status field
+during the tamper test. `inspection.json` isolates that copy and compares
+it with the file on disk. All other fields matched. Final scripted
+records: `7a3d2808…51450855`. Tests: 127. No inference, rendering,
+delivery or qualification credit.
+
 ## 2026-12-26 — Keep a rounded estimate distinct from an equality
 
 At 00:18:24 UTC, `4ea84cb` put `10^(1.44*2) = ≈758.6` in the origin,

@@ -10,7 +10,7 @@ try:
     import story_qualification as q
     from briefgen.repair_budget import ENVIRONMENT_KEY, bind_budget, ticket_history
     from briefgen.review_bundle import evaluate
-    from researched_story import Stop, evidence_packet
+    from researched_story import Stop, evidence_packet, split_brief_intake
     from scripts.research_benchmark import make_bundle
 except ModuleNotFoundError as error:
     if error.name not in {"briefgen", "briefgen.review_bundle", "scripts.research_benchmark"}:
@@ -61,6 +61,98 @@ class StatementEvidenceTests(unittest.TestCase):
         content["derivations"][0]["expression"] = "2^1/2"
         with self.assertRaisesRegex(ValueError, "single power"):
             q.build_ledger(self.original, self.folder)
+
+    def test_native_and_local_citations_preserve_the_callers_status(self):
+        for original in (self.original, self.bundle):
+            packets = {}
+            for status in ("approved", "hypothetical", "lead", "uncertain"):
+                b = deepcopy(original)
+                caller = {"id": "given", "text": READING, "status": status}
+                eligible = status in ("approved", "hypothetical")
+                request, pack, brief = b["request"], b["evidence"], b["brief"]
+                request.update(material=[caller])
+                pack.update(request_sha256=q.digest(request), material=[caller])
+                brief.update(request_sha256=q.digest(request), evidence_sha256=q.digest(pack))
+                brief["content"]["facts"][0]["evidence_ids"] = ["given"]
+                if "claim_citations" in b:
+                    b["claim_citations"]["brief_sha256"] = q.digest(brief)
+                if not eligible:
+                    with self.assertRaisesRegex(ValueError, "unsupported evidence"):
+                        q.build_ledger(b, self.folder)
+                    brief["content"]["facts"][0]["evidence_ids"] = ["s1"]
+                    if "claim_citations" in b:
+                        b["claim_citations"]["brief_sha256"] = q.digest(brief)
+                ledger = q.build_ledger(b, self.folder)
+                packet = q.fact_review_packet(ledger, self.narration)
+                self.assertEqual(packet["request"]["material"], [caller])
+                self.assertEqual(packet["brief"], brief["content"])
+                self.assertNotIn("given", packet["evidence_index"])
+                self.assertEqual("given" in ledger["origins"], eligible)
+                self.assertEqual(q.story_ledger(ledger).get("material", []), [caller] if eligible else [])
+                packets[status] = packet
+            self.assertNotEqual(packets["approved"], packets["hypothetical"])
+            for packet in packets.values():
+                packet.pop("request")
+            self.assertEqual(packets["approved"], packets["hypothetical"])
+
+    def test_native_story_views_retain_complete_passages_without_granting_extra_citations(self):
+        text = "This gauge logs a reading each hour. " * 15 + READING
+        folder = self.folder.parent / "hourly"
+        b = make_bundle(folder, ("hourly", "citation", "How much rain fell?", "The observer recorded the rain.",
+                                 text, READING, "Record."), False)
+        ledger = q.build_ledger(b, folder)
+        state = {"intake": {"answer": READING}}
+        for packet in (q.narration_packet(ledger, state, self.duration, []),
+                       q.fact_review_packet(ledger, self.narration),
+                       q.prose_review_packet(ledger, self.narration, state, self.duration, 8, 20),
+                       q.cue_review_packet(ledger, self.narration, {"beats": []}, self.duration)):
+            self.assertEqual(packet["evidence_index"]["s2"]["quote"], text)
+            self.assertEqual(packet["brief"], b["brief"]["content"])
+            self.assertEqual(packet["request"], b["request"])
+            self.assertNotIn("claim_support", packet)
+            self.assertNotIn("relationships", packet)
+            self.assertEqual(packet["brief"]["facts"][1]["evidence_ids"], ["s1"])
+        self.assertNotIn("12", q.allowed_numbers(ledger, ["f1"]))
+
+    def test_split_fact_intake_keeps_hypothetical_operands_and_their_evidence_boundary(self):
+        b = self.original
+        request, pack, brief = b["request"], b["evidence"], b["brief"]
+        item = {"id": "given", "text": "Assume 2 equal readings.", "status": "hypothetical"}
+        request["material"] = [item, {"id": "lead", "text": "Try a different card.", "status": "lead"}]
+        pack.update(request_sha256=q.digest(request), material=request["material"])
+        brief.update(request_sha256=q.digest(request), evidence_sha256=q.digest(pack))
+        content = brief["content"]
+        content["derivations"] = [
+            {"id": "c", "expression": "2*12", "result": "24", "operands": ["given", "s2"]}]
+        content["facts"][1].update(proposition="Two such readings would add to 24 mm.", evidence_ids=["c"])
+        content.update(
+            terms=[{"term": "gauge", "first_step": "step-1", "definition": "A measuring instrument.",
+                    "fact_ids": ["f1"]}],
+            visible_relationships=[{"id": "scale", "description": "The gauge has a scale.", "fact_ids": ["f1"]}],
+            example={"scenario": "Read a gauge.", "assumptions": "Read at noon.", "steps": ["step-1"],
+                     "result": "A measurement is recorded.", "limits": "Only this time.", "origin": ["s1"]},
+            transfer={"question": "How would the next day's log help?", "answer": "Compare both observations.",
+                      "reasoning": "They refer to the same gauge.", "fact_ids": ["f1"]})
+        seen = {}
+
+        def call(name, skill, packet, schema, limit):
+            seen[name] = packet
+            if name == "story-facts-v9":
+                return {k: {"status": "supported", "basis": "Fixture."} for k in packet["facts"]}
+            if name == "story-teaching-v9":
+                return {"answer": READING, "gap": None}
+            return {"status": "complete", "reason": "Fixture."}
+
+        for bundle in (b, {k: v for k, v in b.items() if k != "workflow"}):
+            seen.clear()
+            split_brief_intake(call, evidence_packet(bundle), {})
+            packet = seen["story-facts-v9"]
+            self.assertEqual(set(packet["cited_evidence"]), {"s1", "c"})
+            self.assertEqual(packet["calculation_inputs"], {"given": item, "s2": "Record 85. " + READING})
+            self.assertEqual(packet["facts"]["f2"]["cites"], ["c"])
+        content["derivations"][0]["operands"] = ["lead", "s2"]
+        with self.assertRaisesRegex(ValueError, "unsupported derivation"):
+            evidence_packet(b)
 
     def test_statement_support_is_available_only_on_the_bound_claim(self):
         ledger = self.ledger
@@ -204,6 +296,8 @@ class StatementEvidenceTests(unittest.TestCase):
         def call(name, skill, packet, schema, tokens):
             if not name.startswith("intake-"):
                 self.assertEqual(packet["claim_support"], self.ledger["claim_support"])
+                self.assertEqual(packet["brief"], self.ledger["content"])
+                self.assertNotIn("relationships", packet)
             return q.validate(schema, replies.pop(name))
 
         call.identity = {"fixture": True}

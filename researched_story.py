@@ -447,6 +447,13 @@ def project(args, request, content, draft, evidence=None):
     return validate_native(render_payload, evidence) if evidence is not None else validate_native(render_payload)
 
 
+def fact_inputs(content):
+    """Operands supply a cited calculation without becoming additional fact citations."""
+    cited = {key for fact in content["facts"] for key in fact["evidence_ids"]}
+    operands = {key for row in content["derivations"] if row["id"] in cited for key in row["operands"]}
+    return cited, operands - cited
+
+
 def evidence_packet(bundle):
     from briefgen.educational_quality import check_bundle
 
@@ -462,10 +469,12 @@ def evidence_packet(bundle):
     if semantic:
         return {"request": request, "content": brief["content"], "evidence": pack["passages"],
                 "sources": pack["sources"], "requirements": bundle["assignment"]["requirements"]}
-    return {"request": request, "content": brief["content"], "evidence": [
+    content = brief["content"]
+    cited, operands = fact_inputs(content)
+    required = cited | operands | set(content["example"]["origin"])
+    return {"request": request, "content": content, "evidence": [
         {"id": row["id"], "quote": row["quote"], "scope": row["requirements"]}
-        for row in pack["passages"] if any(row["id"] in f["evidence_ids"] for f in brief["content"]["facts"])
-                or row["id"] in brief["content"]["example"]["origin"]]}
+        for row in pack["passages"] if row["id"] in required]}
 
 
 def presentation_content(content):
@@ -574,17 +583,19 @@ def verify_delivered_brief_gap(call, out, request, content, verdict, delivered):
 def split_brief_intake(call, packet, state):
     content, request = packet["content"], packet["request"]
     origins = {row["id"]: row["quote"] for row in packet["evidence"]}
-    origins.update({row["id"]: row["text"] for row in request["material"]
+    origins.update({row["id"]: row for row in request["material"]
                     if row["status"] in {"approved", "hypothetical"}})
     origins.update({row["id"]: row for row in content["derivations"]})
     checks = {row["id"]: {"proposition": row["proposition"], "scope": row["scope"], "cites": row["evidence_ids"]}
               for row in content["facts"]}
-    citations = sorted({key for row in checks.values() for key in row["cites"]})
+    citations, operands = fact_inputs(content)
+    inputs = {key: origins[key] for key in sorted(operands)}
     dispute = {"reconsideration": packet["reconsideration"]} if "reconsideration" in packet else {}
     skills = SKILLS.parent / "v9"
     status = obj(status=choices("supported", "contradicted", "unsupported"), basis=TEXT)
     facts = call("story-facts-v9", skills / "check-facts.md",
-                 {"facts": checks, "cited_evidence": {key: origins[key] for key in citations}, **dispute},
+                 {"facts": checks, "cited_evidence": {key: origins[key] for key in sorted(citations)},
+                  **({"calculation_inputs": inputs} if inputs else {}), **dispute},
                  obj(**{key: status for key in checks}), 800)
     teaching = {
         "premises": [row["proposition"] for row in content["facts"]],
