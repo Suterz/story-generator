@@ -195,14 +195,20 @@ def safe_sha(path):
 
 
 def skill_path(name, ledger=None):
-    if ledger and "evidence_policy" in ledger and name in ("narration.md", "review-facts.md"):
+    intake = name in ("check-teaching.md", "check-answer.md")
+    if ledger and "evidence_policy" in ledger and (intake or name in (
+            "narration.md", "review-facts.md", "verify-gap.md")):
         return SKILLS / "packet" / name
+    if intake:
+        return WRITER_SKILLS / "v9" / name
     return SKILLS / name
 
 
 def skill_hashes(ledger=None):
     names = ("narration.md", "cues.md", "review-facts.md", "review-prose.md",
              "review-cues.md", "verify-gap.md", "audit.md")
+    if ledger and "evidence_policy" in ledger:
+        names += ("check-teaching.md", "check-answer.md")
     return {name: safe_sha(skill_path(name, ledger)) for name in names}
 
 
@@ -374,24 +380,33 @@ def call_validated(call, name, skill, packet, schema, tokens, out, retries=2):
     raise RuntimeError(f"{name}: model call failed after {retries} attempts: {errors[-1]['error']}")
 
 
+def learning_task(ledger):
+    """The learner's goal. Source material cannot fill a gap in the explanation."""
+    fields = ("question", "audience", "prior", "objective", "scope", "takeaway")
+    return {k: ledger["request"][k] for k in fields}
+
+
 def intake(call, out, ledger, state):
     content = ledger["content"]
-    teaching = {
-        "question": ledger["request"]["question"],
-        "brief": {
+    if "evidence_policy" in ledger:
+        task = learning_task(ledger)
+        brief = content
+    else:
+        task = {"question": ledger["request"]["question"]}
+        brief = {
             "premises": [row["proposition"] for row in content["facts"]],
             "introduction": content["introduction"]["explanation"],
             "explanation": [row["explanation"] for row in content["steps"]],
             "conclusion": content["conclusion"]["explanation"],
             "example": content["example"],
             "transfer": content["transfer"],
-        },
-    }
+        }
     answer, answer_call = call_validated(
-        call, "intake-answer", WRITER_SKILLS / "v9/check-teaching.md", teaching, TEACHING, 800, out)
+        call, "intake-answer", skill_path("check-teaching.md", ledger),
+        {**task, "brief": brief}, TEACHING, 800, out)
     complete, complete_call = call_validated(
-        call, "intake-complete", WRITER_SKILLS / "v9/check-answer.md",
-        {"question": ledger["request"]["question"], "answer": answer["answer"]}, COMPLETE, 320, out)
+        call, "intake-complete", skill_path("check-answer.md", ledger),
+        {**task, "answer": answer["answer"]}, COMPLETE, 320, out)
     bound = ("facts", "sections", "terms", "example", "transfer", "relationships", "citations", "brief_sha256")
     if "claim_support" in ledger:
         bound += ("claim_support",)
@@ -732,7 +747,7 @@ def cue_review_packet(ledger, narration, cues, duration):
     return packet
 
 
-def brief_text(ledger):
+def teaching_fields(ledger, *, verbatim=False):
     content = ledger["content"]
     parts = [row["proposition"] for row in ledger["facts"].values()]
     if "evidence_policy" in ledger:
@@ -743,12 +758,19 @@ def brief_text(ledger):
                   content["conclusion"]["explanation"]])
     parts.extend(row["definition"] for row in content["terms"])
     parts.extend(row["description"] for row in content.get("visible_relationships", []))
-    parts.extend(ledger["origins"][row["id"]] for row in ledger["derivations"])
+    if verbatim:
+        parts.extend(row[k] for row in ledger["derivations"] for k in ("expression", "result"))
+    else:
+        parts.extend(ledger["origins"][row["id"]] for row in ledger["derivations"])
     if content["example"]:
         parts.extend(content["example"][key] for key in ("scenario", "assumptions", "result", "limits"))
     if content["transfer"]:
         parts.extend(content["transfer"][key] for key in ("question", "answer", "reasoning"))
-    return "\n".join(parts)
+    return parts
+
+
+def brief_text(ledger):
+    return "\n".join(teaching_fields(ledger))
 
 
 def packet_quote(quote, text):
@@ -757,6 +779,12 @@ def packet_quote(quote, text):
 
     span = resolve_quote(text, quote)
     return span if span and text[slice(*span)] == quote.strip() else None
+
+
+def teaching_quote(quote, ledger):
+    if "evidence_policy" in ledger:
+        return any(packet_quote(quote, field) for field in teaching_fields(ledger, verbatim=True))
+    return quote_in(quote, brief_text(ledger))
 
 
 def check_number_coverage(location, text, spans):
@@ -878,7 +906,7 @@ def check_prose_review(review, narration, ledger, duration, estimate):
             if uid not in script or not quote_in(row["quote"], script[uid]["text"]):
                 raise ValueError(f"prose finding quote is not exact: {row['quote']!r}")
         elif row["location"] == "brief":
-            if not quote_in(row["quote"], brief_text(ledger)):
+            if not teaching_quote(row["quote"], ledger):
                 raise ValueError("brief finding quote is not exact")
         else:
             raise ValueError(f"prose finding has an invalid location: {row['location']}")
@@ -969,7 +997,39 @@ def review_call(call, out, name, skill, packet, schema, tokens, checker):
         raise ReviewError(f"{name}: corrected response failed the contract check: {error}") from error
 
 
+def verify_packet_gaps(call, out, ledger, findings, revision):
+    """Return a disputed omission to narration only if the lesson contains the missing words."""
+    name = f"verify-brief-gap-{revision:02d}"
+    packet = {**learning_task(ledger), "brief": ledger["content"],
+              "observations": [{"index": i, "observation": item["observation"], "quote": item["quote"]}
+                               for i, item in enumerate(findings, 1)]}
+    count = len(findings)
+    schema = obj(decisions=seq(obj(index={"type": "integer", "minimum": 1, "maximum": count},
+                                   status=choices("present", "absent", "uncertain"),
+                                   quote={"anyOf": [TEXT, {"type": "null"}]}), count, count))
+    result, used = call_validated(call, name, skill_path("verify-gap.md", ledger), packet, schema, 900, out)
+    rows = validate(schema, result)["decisions"]
+    # Preserve the call receipt under its original name, including on an invalid decision.
+    save(out / f"{name}-result.json", {"call": used, "decision": result, "findings": findings})
+    decisions = {int(r["index"]): r for r in rows}
+    if len(decisions) != count:
+        raise Stop("reviewer_error", "gap review must decide each observation once",
+                   findings=findings, diagnosis="reviewer")
+    for i, row in decisions.items():
+        if row["status"] == "present" and not teaching_quote(row["quote"], ledger):
+            raise Stop("reviewer_error", f"gap {i} lacks an exact quotation from one teaching field",
+                       findings=findings, diagnosis="reviewer")
+    unresolved = [findings[i-1] for i, row in decisions.items() if row["status"] != "present"]
+    if unresolved:
+        raise Stop("reviewer_error", "story review could not recover the disputed explanation from the brief",
+                   findings=unresolved, diagnosis="intake-reviewer")
+    for i, item in enumerate(findings, 1):
+        item.update(owner="narration", verified_in_brief={"quote": decisions[i]["quote"]})
+
+
 def verify_brief_gaps(call, out, ledger, findings, revision):
+    if "evidence_policy" in ledger:
+        return verify_packet_gaps(call, out, ledger, findings, revision)
     steps = [{"id": row["id"], "explanation": row["explanation"]} for row in ledger["sections"]]
     if ledger["example"]:
         steps.extend({"id": f"example/{key}", "explanation": ledger["example"].get(key, "")}
@@ -997,7 +1057,8 @@ def verify_brief_gaps(call, out, ledger, findings, revision):
             absent.append(item)
         else:
             item["owner"] = "narration"
-    save(out / f"verify-brief-gap-{revision:02d}.json", {"decision": decision, "findings": findings})
+    save(out / f"verify-brief-gap-{revision:02d}-result.json",
+         {"call": used, "decision": decision, "findings": findings})
     if absent:
         raise Stop("reviewer_error", "story review confirmed a missing explanation in the brief",
                    findings=absent, diagnosis="intake-reviewer")

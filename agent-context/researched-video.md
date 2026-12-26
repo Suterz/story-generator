@@ -1,5 +1,51 @@
 # Researched video staging
 
+## 2026-12-26 — Recover the answer from every part of the lesson
+
+At 08:36 UTC `ec08691` sent identical intake and disputed-gap requests
+before and after six corrections: historical 7 and 25, transfer 3, 18,
+22 and 26. One changed `30 * 2` to `30 * 3`; another reversed an inverted
+definition. The projections omitted those fields. The gap check also
+certified “2 mm”, “12 m” and “12 Mm” against “12 mm”. At 08:38:52 a
+scripted run through `Calls` showed its gap summary had overwritten all
+64 call receipts in each condition.
+
+Prediction: the intact lesson and the caller's teaching goal will make
+all changes distinguishable. The source record must remain separate for
+these checks, so a model cannot extract a missing answer from it. Keep the
+independent completeness check limited to the task and recovered answer.
+For a disputed omission, withhold on uncertainty, repeated indices or
+inexact quotes. Save the call and derived result separately in both readers.
+
+With Brief Generator `ca12c25`, all 24 edited pairs now differ at both
+checks. Holding the recovered answer fixed gives 24 identical completeness
+requests. A change in the objective reaches all three; an extra source
+lead reaches none. The partial quantity and unit quotes now fail, and
+an unresolved objection consumes no additional repair. All 128 gap call
+receipts survived. All 896 author and review prompts and their deterministic
+results reproduced. The public scripted box-plot story again used one ticket,
+ran 41.7 estimated seconds, resumed without calls, passed audit and rejected
+an altered credit. Tests: 147 story.
+
+| Q8 prompt sizing on the same 64 scripted copies | Bound | Packet |
+|---|---:|---:|
+| Two intake calls per lesson | 63,697 | 99,486 |
+| Intake, both authors and three reviews | 1,056,804 | 1,078,963 |
+| Also one repair request per author | 1,456,225 | 1,471,556 |
+| Separate simulation of one disputed gap per lesson | 52,537 | 90,079 |
+
+Keep the full lesson. The 35,789 extra intake tokens outweigh the
+20,458 saved on the seven other requests. The reader comparison now also
+varies teaching visibility. Including 65 brief jobs and both simulated
+author repairs gives 1,795,051 → 1,733,462 input tokens (−3.43%). No
+assumption about actual repair frequency, semantic success or elapsed time.
+
+See `reports-1214/integrated-packet-story-intake-before-v1.json`
+(`a10de7ca…436cd218`), `integrated-packet-story-intake-after-v1.json`
+(`e1372f3a…2417b7fa`), `integrated-packet-web-story-v2.json`
+(`e406ba7f…ea0d5bc2`) and the cases of `integrated-packet-story-v4.json`
+(`846182cf…21b95dfa`). No inference, media or qualification credit.
+
 ## 2026-12-26 — Check the acquisition date on the public story path
 
 At 08:20 UTC `q8_integrated_web_story.py` used the historical box-plot

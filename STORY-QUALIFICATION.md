@@ -71,6 +71,19 @@ Only the renderer-free reader accepts this wrapper. It checks the final clearanc
 against the reviewed revision before authoring. The production commands,
 saved approval planner and qualification benchmark refuse it.
 
+The first intake check reads the entire reviewed lesson, including facts,
+scope, definitions, calculations and visual descriptions. The second tests
+the recovered answer on its own. Both see the learner's question, audience,
+prior knowledge, objective, scope and requested takeaway. Neither receives
+the bibliography, source excerpts, planner questions or caller notes.
+
+When a story review alleges an omission in the brief, the existing gap
+check uses the same lesson and task. Routing the issue back to narration
+requires an exact quote within one teaching field. An absent, uncertain
+or invalid result stops the job before another repair. A quote establishes
+that the words occur; their relevance requires judgment. The saved call is
+`verify-brief-gap-NN.json` and its assessment is `verify-brief-gap-NN-result.json`.
+
 The `StoryCues/3` script has no per-utterance citation lists. The fact
 review identifies each claim by utterance and verbatim words and also
 checks the display title (`title` is reserved). It explains its basis

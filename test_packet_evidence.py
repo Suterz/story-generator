@@ -350,6 +350,92 @@ class PacketEvidenceTests(unittest.TestCase):
         review["checks"][-1]["description_quote"] = "12 mm"
         self.assertEqual(check()["status"], "accept")
 
+    def test_answer_and_disputed_gaps_use_the_lesson_without_the_bibliography(self):
+        seen = {}
+
+        def call(name, skill, packet, schema, limit):
+            seen[name] = packet
+            self.assertEqual(skill.parent, q.SKILLS / "packet")
+            self.assertEqual(q.skill_hashes(self.ledger)[skill.name], q.sha(skill))
+            task = {k: v for k, v in self.ledger["request"].items()
+                    if k not in ("delivery", "schema_version", "material")}
+            self.assertEqual({k: v for k, v in packet.items() if k not in ("answer", "brief", "observations")}, task)
+            if name == "intake-complete":
+                self.assertEqual(packet, {**task, "answer": READING})
+                return {"status": "complete", "reason": "Noon reading."}
+            self.assertEqual(packet["brief"], self.ledger["content"])
+            if name == "intake-answer":
+                return {"answer": READING, "gap": None}
+            self.assertEqual(packet["observations"][0]["quote"], RULE)
+            return q.validate(schema, {"decisions": [
+                {"index": 2, "status": "present", "quote": "The supplied record."},
+                {"index": 1, "status": "present", "quote": "12 mm"}]})
+
+        q.intake(call, self.root, self.ledger, {})
+        findings = [q.finding("missing_step", "brief", RULE, text, "Include it.", owner="brief")
+                    for text in ("Which reading?", "What scope?")]
+        repairs, other = q.route(findings, call, self.root, self.ledger, 1)
+        self.assertEqual(list(seen), ["intake-answer", "intake-complete", "verify-brief-gap-01"])
+        self.assertEqual(other, [])
+        self.assertEqual([r["verified_in_brief"]["quote"] for r in repairs], ["12 mm", "The supplied record."])
+        self.assertTrue(all(r["owner"] == "narration" for r in repairs))
+
+    def test_gap_review_cannot_invent_or_skip_the_second_passage(self):
+        issue = q.finding("missing_step", "brief", RULE, "Which reading?", "Include it.", owner="brief")
+        first = {"index": 1, "status": "present", "quote": RULE}
+        for change in ({"index": 1}, {"quote": "2 mm"}, {"quote": "12 m"}, {"quote": "12 Mm"},
+                       {"quote": "85"}, {"quote": "21 mm"}, {"quote": "36 mm"}, {"quote": "s1"},
+                       {"quote": None}, {"quote": "record.\nWhat depth"}, {"status": "uncertain", "quote": None},
+                       {"status": "absent", "quote": None}):
+            last = dict({"index": 2, "status": "present", "quote": READING}, **change)
+            findings = [dict(issue), dict(issue)]
+            with self.subTest(change=change), self.assertRaises(q.Stop) as stopped:
+                q.route(findings, lambda *a: {"decisions": [first, last]}, self.root, self.ledger, 1)
+            self.assertEqual(stopped.exception.status, "reviewer_error")
+            self.assertEqual(findings, [issue, issue])
+            receipt = q.read(self.root / "verify-brief-gap-01-result.json")
+            self.assertEqual(receipt["decision"]["decisions"], [first, last])
+        # A JSON Schema integer can also have an integral floating-point representation.
+        reply = {"decisions": [dict(first, index=1.0)]}
+        self.assertEqual(q.route([issue], lambda *a: reply, self.root, self.ledger, 1)[0][0]["owner"], "narration")
+
+    def test_prose_finding_must_quote_one_real_teaching_field(self):
+        result = self.prose_review(self.narration)
+        result["findings"] = [{"kind": "missing_step", "location": "brief",
+                               "quote": "", "observation": "Explain it.", "correction": "Include it."}]
+        for quote in ("2 mm", "12 m", "12 Mm", "Card 85.", "record.\nWhat depth"):
+            result["findings"][0]["quote"] = quote
+            with self.subTest(quote=quote), self.assertRaisesRegex(ValueError, "brief finding"):
+                q.check_prose_review(result, self.narration, self.ledger, self.duration, 40)
+        result["findings"][0]["quote"] = "12 mm"
+        checked = q.check_prose_review(result, self.narration, self.ledger, self.duration, 40)
+        self.assertEqual(checked["findings"], result["findings"])
+
+    def test_uncertain_gap_blocks_the_author_before_the_last_ticket(self):
+        prose = self.prose_review(self.narration)
+        prose["findings"] = [{"kind": "missing_step", "location": "brief", "quote": RULE,
+                              "observation": "Does the card give a noon reading?", "correction": "Show it."}]
+        responses = {
+            "intake-answer": {"answer": READING, "gap": None},
+            "intake-complete": {"status": "complete", "reason": "Reading given."},
+            "author-narration-01": self.narration, "author-cues-01": {"beats": self.beats()},
+            "review-facts-01": self.review(), "review-prose-01": prose, "review-cues-01": self.cue_review(self.beats()),
+            "verify-brief-gap-01": {"decisions": [{"index": 1, "status": "uncertain", "quote": None}]},
+        }
+
+        def call(name, skill, packet, schema, limit):
+            return q.validate(schema, responses.pop(name))
+
+        call.identity = {"fixture": True}
+        state = q.run_topic(call, self.args(), self.directory, self.out, "review")
+        self.assertFalse(responses)
+        self.assertEqual(state["status"], "reviewer_error", state)
+        self.assertEqual(state["diagnosis"], "intake-reviewer")
+        self.assertEqual(state["repair_tickets"], [])
+        self.assertEqual(state["repair_history"], self.report["repair_history"])
+        self.assertFalse((self.out / "final.json").exists())
+        self.assertEqual(q.run_topic(call, self.args(), self.directory, self.out, "review"), state)
+
     def test_unit_objections_reach_the_author_with_source_context_and_fresh_checks(self):
         # All digits occur in the lesson. Supply the two judgments; measure routing only.
         wrong = deepcopy(self.narration)
